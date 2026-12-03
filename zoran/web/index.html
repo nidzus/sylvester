@@ -35,6 +35,10 @@ a{color:var(--sea)}
 .wrap{max-width:720px;margin:0 auto}
 header{padding-top:max(18px,env(safe-area-inset-top))}
 h1{font:600 40px/1.05 var(--serif);letter-spacing:-.01em;margin:6px 0 0}
+.hrow{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.langs{display:flex;gap:2px;border:1px solid var(--line);border-radius:20px;padding:3px;margin-top:6px;flex:none}
+.langs button{min-width:48px;height:36px;border:0;border-radius:17px;background:none;color:var(--mut);font-weight:650;font-size:14px;letter-spacing:.05em}
+.langs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .date{color:var(--mut);margin:2px 0 0;font-size:14px}
 h2{font:600 13px/1.3 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:30px 0 10px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px}
@@ -71,7 +75,7 @@ h2{font:600 13px/1.3 var(--sans);letter-spacing:.06em;text-transform:uppercase;c
 .ribbon{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:5px;margin-top:6px}
 .ribbon i{display:block;aspect-ratio:1;border-radius:5px;background:var(--line)}
 .ribbon i.b1{background:#3f5f68}.ribbon i.b2{background:#6aa3b2}.ribbon i.l1{background:#7a3b32}.ribbon i.l2{background:#c4553f}.ribbon i.l3{background:var(--red)}
-.ribbon i.today{outline:1.5px solid var(--ink);outline-offset:1px}
+.ribbon i.tday{outline:1.5px solid var(--ink);outline-offset:1px}
 .days{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-top:4px}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
 .stat b{display:block;font:600 26px/1.1 var(--sans);font-variant-numeric:tabular-nums}
@@ -149,11 +153,11 @@ footer p{margin:4px 0;max-width:62ch}
 <form name="zoran-session" data-netlify="true" netlify-honeypot="bot-field" hidden>
   <input name="bot-field"><input name="app"><input name="id"><input name="date"><input name="time"><input name="tz">
   <input name="kind"><input name="item"><input name="planned_s"><input name="done_s"><input name="completed">
-  <input name="ramp"><input name="focus"><input name="via"><input name="note">
+  <input name="ramp"><input name="focus"><input name="via"><input name="note"><input name="lang">
 </form>
 
 <header class="band"><div class="wrap">
-  <h1>Zoran</h1>
+  <div class="hrow"><h1>Zoran</h1><div class="langs" id="langs" role="group" aria-label="Language of the lessons" hidden></div></div>
   <p class="date" id="dateLine"></p>
   <section class="card today" aria-labelledby="todayTitle">
     <div>
@@ -274,7 +278,7 @@ footer p{margin:4px 0;max-width:62ch}
 
 <script>
 'use strict';
-const CUES = __CUES__;
+const EDITIONS = __EDITIONS__;   // the program in each language it was rendered in: {sr: cues, en: cues}
 const CFG = __CFG__;
 const $ = id => document.getElementById(id);
 const KEY = 'zoran.v1';
@@ -287,14 +291,22 @@ const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.get
 const ease = x => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2;
 const lessonById = id => CUES.lessons.find(l => l.id === id) || CUES.lessons[0];
 const breathById = id => CUES.breaths.find(b => b.id === id) || CUES.breaths.find(b => b.default) || CUES.breaths[0];
-const LV = CUES.levels || {};
-const VIZ = (CUES.phrases && CUES.phrases.viz_label) || 'Visualize';   // the program's own word for it
+const LANGS = (CFG.langs || []).filter(l => EDITIONS[l]).concat(Object.keys(EDITIONS).filter(l => !(CFG.langs || []).includes(l)));
+const LANG_NAMES = {sr: 'Serbian', hr: 'Croatian', bs: 'Bosnian', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian'};
+let CUES = EDITIONS[LANGS[0]], LV = {}, VIZ = 'Visualize';
+function setEdition(l) {   // the lessons' language: their audio, the thoughts on screen, Podcasts feed
+  S.lang = EDITIONS[l] ? l : LANGS[0];
+  CUES = EDITIONS[S.lang];
+  LV = CUES.levels || {};
+  VIZ = (CUES.phrases && CUES.phrases.viz_label) || 'Visualize';   // the program's own word for it
+}
 
 let S = load();
+setEdition(S.lang);
 function load() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) {}
-  return Object.assign({lesson: CUES.lessons[0].id, since: today(), ramp: true, wake: true,
+  return Object.assign({lang: LANGS[0], lesson: CUES.lessons[0].id, since: today(), ramp: true, wake: true,
     breath: breathById().id, sessions: [], pos: {}, syncNote: ''}, s);
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
@@ -341,7 +353,7 @@ function renderLog() {
     const d = addDays(t, -i), x = m[d] || {l: 0, b: 0}, tot = x.l + x.b;
     let c = '';
     if (x.l >= 30) c = 'l3'; else if (x.l >= 15) c = 'l2'; else if (x.l > 1) c = 'l1'; else if (x.b >= 8) c = 'b2'; else if (x.b > 1) c = 'b1';
-    h += `<i class="${c}${i === 0 ? ' today' : ''}" title="${d}: ${Math.round(tot)} min"></i>`;
+    h += `<i class="${c}${i === 0 ? ' tday' : ''}" title="${d}: ${Math.round(tot)} min"></i>`;
   }
   $('ribbon').innerHTML = h;
   $('ribbonFrom').textContent = new Date(addDays(t, -13) + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
@@ -352,7 +364,7 @@ function renderLog() {
   $('stStreak').textContent = streak;
   $('stFull').textContent = S.sessions.filter(s => s.kind === 'lesson' && s.completed).length;
   const last = S.sessions.slice(-5).reverse();
-  $('hist').innerHTML = last.map(s => `<li><span>${s.kind === 'lesson' ? 'Lesson ' + esc(s.item) : 'Breathing ' + esc(breathById(s.item).label)}${s.completed ? ' ✓' : ''}${s.via !== 'app' ? ' · ' + esc(s.via) : ''}</span><span>${esc(s.date.slice(5))} · ${Math.round((s.done_s || 0) / 60)} min</span></li>`).join('');
+  $('hist').innerHTML = last.map(s => `<li><span>${s.kind === 'lesson' ? 'Lesson ' + esc(s.item) : 'Breathing ' + esc(breathById(s.item).label)}${s.completed ? ' ✓' : ''}${s.via !== 'app' ? ' · ' + esc(s.via) : ''}${LANGS.length > 1 && s.lang ? ' · ' + esc(s.lang.toUpperCase()) : ''}</span><span>${esc(s.date.slice(5))} · ${Math.round((s.done_s || 0) / 60)} min</span></li>`).join('');
   renderSync();
 }
 function renderSync() {
@@ -380,14 +392,14 @@ function renderLists() {
   }).join('');
 }
 function renderFeed() {
-  const box = $('feedBox');
-  if (!CFG.feed) { box.innerHTML = '<p class="p">No Podcasts feed for this copy.</p>'; return; }
-  const pod = 'podcast://' + CFG.feed.replace(/^https?:\/\//, '');
+  const box = $('feedBox'), feed = (CFG.feeds && CFG.feeds[S.lang]) || (LANGS.length > 1 ? '' : CFG.feed);
+  if (!feed) { box.innerHTML = '<p class="p">No Podcasts feed for this copy.</p>'; return; }
+  const pod = 'podcast://' + feed.replace(/^https?:\/\//, '');
   box.innerHTML = `<div class="btns" style="margin-top:12px"><a class="go" style="display:grid;place-items:center;text-decoration:none" href="${esc(pod)}">Open in Podcasts</a><button class="ghost" type="button" id="copyFeed">Copy feed address</button></div>
-    <p class="feed">${esc(CFG.feed)}</p>
+    <p class="feed">${esc(feed)}</p>${LANGS.length > 1 ? `<p class="p">This is the ${esc(LANG_NAMES[S.lang] || S.lang)} feed; each language is its own show in Podcasts.</p>` : ''}
     <p class="p">If the button doesn't open it: Podcasts, Library, the More button (⋯), <b>Follow a Show by URL</b>, paste, Follow.</p>
     <p class="p">Sessions played in Podcasts don't log themselves: add them with <b>Add a session done elsewhere</b>.</p>`;
-  $('copyFeed').onclick = () => { navigator.clipboard?.writeText(CFG.feed).then(() => toast('Feed address copied'), () => toast(CFG.feed)); };
+  $('copyFeed').onclick = () => { navigator.clipboard?.writeText(feed).then(() => toast('Feed address copied'), () => toast(feed)); };
 }
 function renderAll() { renderToday(); renderLog(); renderLists(); }
 
@@ -400,7 +412,7 @@ function trackFor(kind, id) {
   const B = breathById(id);
   return {kind, id: B.id, title: 'Breathing', sub: B.label, file: B.file, dur: B.dur, items: B.items, main: 0, parts: [], after: ''};
 }
-const posKey = (kind, id) => kind + ':' + id;
+const posKey = (kind, id) => S.lang + ':' + kind + ':' + id;
 function resumeFor(kind, id) {
   const p = S.pos[posKey(kind, id)], tr = trackFor(kind, id);
   if (!p || Date.now() - p.at > 12 * 3600e3 || p.t < 45 || p.t > tr.dur - 30) return 0;
@@ -419,9 +431,10 @@ function itemAt(t) {
   return i;
 }
 function openPlayer(kind, id) {
-  if (P.a && P.tr && (P.tr.kind !== kind || P.tr.id !== id)) stopPlayback(true);
-  if (!P.tr || P.tr.kind !== kind || P.tr.id !== id) {
-    P.tr = trackFor(kind, id);
+  const other = tr => tr.kind !== kind || tr.id !== id || tr.lang !== S.lang;
+  if (P.a && P.tr && other(P.tr)) stopPlayback(true);
+  if (!P.tr || other(P.tr)) {
+    P.tr = Object.assign(trackFor(kind, id), {lang: S.lang});
     P.idx = -2; P.mIdx = -2;
     drawRing(); renderScript();
   }
@@ -517,7 +530,7 @@ function beginRecord(t) {
   P.rec = {id: `${ymd(d)}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}_${tr.kind}_${tr.id}`,
     date: ymd(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
     kind: tr.kind, item: tr.id, planned_s: Math.round(tr.dur - t), done_s: 0, completed: 0,
-    ramp: tr.kind === 'lesson' && t < tr.main - 1 ? 1 : 0, focus: '', via: 'app', note: '', final: 0, synced: 0};
+    ramp: tr.kind === 'lesson' && t < tr.main - 1 ? 1 : 0, focus: '', via: 'app', note: '', final: 0, synced: 0, lang: S.lang};
 }
 function onTime() {
   const a = P.a; if (!a) return;
@@ -708,11 +721,11 @@ function saveManual() {
   const d = new Date();
   S.sessions.push({id: `${date}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}_${kind}_${id}_m`, date, time: '', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
     kind, item: id, planned_s: Math.round(trackFor(kind, id).dur), done_s: min * 60, completed: $('mFull').checked ? 1 : 0, ramp: 0,
-    focus: '', via: 'podcasts', note: '', final: 1, synced: 0});
+    focus: '', via: 'podcasts', note: '', final: 1, synced: 0, lang: S.lang});
   S.sessions.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   save(); sync(); $('manualSheet').hidden = true; renderAll(); toast('Added');
 }
-const COLS = ['id', 'date', 'time', 'tz', 'kind', 'item', 'planned_s', 'done_s', 'completed', 'ramp', 'focus', 'via', 'note'];
+const COLS = ['id', 'date', 'time', 'tz', 'kind', 'item', 'planned_s', 'done_s', 'completed', 'ramp', 'focus', 'via', 'note', 'lang'];
 function csv() {
   const q = v => { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   return [COLS.join(',')].concat(S.sessions.map(s => COLS.map(c => q(c === 'done_s' ? Math.round(s[c] || 0) : s[c])).join(','))).join('\n') + '\n';
@@ -742,7 +755,7 @@ async function sync() {
 /* ---------------------------------------------------------------- wiring */
 function fresh(kind, id) {
   delete S.pos[posKey(kind, id)]; P.want = null;
-  if (P.a && P.tr && P.tr.kind === kind && P.tr.id === id) stopPlayback(true);
+  if (P.a && P.tr && P.tr.kind === kind && P.tr.id === id && P.tr.lang === S.lang) stopPlayback(true);
   openPlayer(kind, id); play();
 }
 $('beginBtn').onclick = () => fresh('lesson', S.lesson);
@@ -786,10 +799,26 @@ window.addEventListener('pageshow', e => { if (e.persisted && P.a && P.a.paused)
 window.addEventListener('pagehide', () => savePos(true));
 window.addEventListener('online', sync);
 
-$('voiceLine').textContent = `Voice: ${CUES.engine === 'azure' ? 'Azure' : 'Kokoro'} ${CUES.voice} (synthetic)${CUES.lang_voice ? `; prayers: Azure ${CUES.lang_voice}` : ''}, speed ${CUES.speed}. Rendered ${CUES.rendered}.`;
+function renderFooter() {
+  $('voiceLine').textContent = `Voice: ${CUES.engine === 'azure' ? 'Azure' : 'Kokoro'} ${CUES.voice} (synthetic)${CUES.lang_voice ? `; prayers: Azure ${CUES.lang_voice}` : ''}, speed ${CUES.speed}. Rendered ${CUES.rendered}.`;
+}
+function renderLangs() {
+  const box = $('langs');
+  box.hidden = LANGS.length < 2;
+  box.innerHTML = LANGS.map(l => `<button type="button" data-lang="${esc(l)}" aria-pressed="${l === S.lang}" title="${esc(LANG_NAMES[l] || l)}">${esc(l.toUpperCase())}</button>`).join('');
+}
+$('langs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-lang]');
+  if (!b || b.dataset.lang === S.lang) return;
+  if (P.a) stopPlayback(true);   // a lesson half-heard in one language is logged as it stands
+  P.tr = null;
+  setEdition(b.dataset.lang); save();
+  renderLangs(); renderAll(); renderFeed(); renderFooter();
+  toast(`Lessons in ${LANG_NAMES[S.lang] || S.lang}`);
+});
 $('verLine').textContent = `Zoran ${CFG.version}`;
 $('progLine').textContent = CFG.program ? `Program: ${CFG.program}. Text and timing from your copy of the program.` : '';
-renderAll(); renderFeed(); sync();
+renderLangs(); renderFooter(); renderAll(); renderFeed(); sync();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>

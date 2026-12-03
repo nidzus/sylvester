@@ -18,6 +18,14 @@ lower chime out), bowl, then each part: its name, then every thought at the star
 followed by silence for the rest of the slot (the program's own timing), a bowl between parts,
 three bowls and a closing line at the end. cues.json's `main` is where the breathing ends, for
 starting without it.
+
+The same program in a second language goes into a language folder, and build_site.py offers it
+beside the main one (the page's language switch, and a Podcasts feed of its own):
+
+    python zoran/tools/render_audio.py <data>/zoran/program/program_en.json <data>/zoran/audio/en ...
+
+Its files are listed as audio/en/... and its cues.json records "language" (the program's "lang",
+else its voice's).
 """
 
 import argparse
@@ -261,6 +269,18 @@ def phrases(prog):
     return {**PHRASES, **(prog.get("phrases") or {})}
 
 
+KOKORO_LANGS = {"a": "en", "b": "en", "e": "es", "f": "fr", "h": "hi", "i": "it", "j": "ja", "p": "pt", "z": "zh"}
+
+
+def language_of(prog, voice, engine):
+    """The program's language: its "lang", else its voice's (sr-Latn-RS-SophieNeural: sr; Kokoro's af_heart: en)."""
+    if prog.get("lang"):
+        return prog["lang"]
+    if engine == "azure" and "-" in voice:
+        return voice.split("-")[0].lower()
+    return KOKORO_LANGS.get(voice[:1], "en")
+
+
 def lesson_words(prog, L):
     """Fields for the lesson phrases: id, n, word, ordinal (and Ordinal, capitalised), topic."""
     n = roman(L["id"])
@@ -421,6 +441,8 @@ def main():
     ap.add_argument("--lang", help="speak and show the prayers' translation in this language (e.g. sr; see translate.py)")
     ap.add_argument("--azure", help="Azure Speech key file, JSON {key, region}: for --lang, or a program whose engine is azure")
     ap.add_argument("--lang-voice", help="Azure voice for --lang (default: the program's '<lang>_voice')")
+    ap.add_argument("--prefix", help="the files' path on the site (default: audio, or audio/<folder> when OUT is a "
+                                     "language folder such as <data>/zoran/audio/en)")
     a = ap.parse_args()
 
     prog = json.loads(Path(a.program).read_text(encoding="utf-8"))
@@ -428,6 +450,7 @@ def main():
     speed = a.speed or prog.get("speed", 0.9)
     out = Path(a.out)
     cache = Path(a.cache) if a.cache else out / ".phrases"
+    prefix = (a.prefix or ("audio" if out.name == "audio" else f"audio/{out.name}")).strip("/")
     engine = prog.get("engine", "kokoro")
     rate = f"{round((speed - 1) * 100):+d}%"
     if engine == "azure":   # the whole program spoken by an Azure neural voice ("voice" names it)
@@ -471,7 +494,7 @@ def main():
                 + ("Azure" if engine == "azure" else "Kokoro") + f" {voice}" + (f"; prayers: Azure {lang_voice}." if other else ".")}
         size = encode(x, f, meta, [(it["t0"], it["t1"], chapter_title(it, P)) for it in items])
         lessons.append({"id": L["id"], "n": n, "lvl": L.get("lvl"), "topic": L["topic"], "after": L.get("after", ""),
-                        "file": f"audio/{f.name}", "bytes": size, "dur": round(total, 2), "main": main_t,
+                        "file": f"{prefix}/{f.name}", "bytes": size, "dur": round(total, 2), "main": main_t,
                         "parts": [{"n": p["n"], "note": p.get("note")} for p in L["parts"]], "items": items})
         print(f"lesson {L['id']:>5}  {total / 60:5.1f} min  {size / 1e6:5.2f} MB  ({say.made} new phrases so far)", flush=True)
 
@@ -487,11 +510,12 @@ def main():
         meta = {"title": P["breath_title"].format(label=B["label"]), "artist": "Zoran", "album_artist": "Zoran",
                 "album": prog.get("title", "Zoran"), "genre": "Meditation", "date": str(date.today().year)}
         size = encode(x, f, meta, [(it["t0"], it["t1"], chapter_title(it, P)) for it in items])
-        breaths.append({"id": B["id"], "label": B["label"], "default": bool(B.get("default")), "file": f"audio/{f.name}",
+        breaths.append({"id": B["id"], "label": B["label"], "default": bool(B.get("default")), "file": f"{prefix}/{f.name}",
                         "bytes": size, "dur": round(total, 2), "items": items})
         print(f"breath {B['id']:>8}  {total / 60:5.1f} min  {size / 1e6:5.2f} MB", flush=True)
 
-    cues = {"version": 1, "voice": voice, "engine": engine, "speed": speed, "rendered": date.today().isoformat(),
+    cues = {"version": 1, "language": language_of(prog, voice, engine), "voice": voice, "engine": engine, "speed": speed,
+            "rendered": date.today().isoformat(),
             "phrases": {k: P[k] for k in ("viz_label", "title", "breath_title", "episode", "breath_episode")},
             **({"lang": a.lang, "lang_voice": lang_voice} if other else {}),
             "levels": prog.get("levels", {}), "title": prog.get("title", ""),
