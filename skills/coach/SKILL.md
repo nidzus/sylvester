@@ -107,7 +107,7 @@ Finally:
 ### `/sylvester:coach today`
 Read today's entry in `schedule.md`; `rolling.py` has already applied recovery, check-ins, signals and the last sessions. Add what the rules can't see: something said in chat (new pain, illness, a bad night not yet in the data, travel), or a pattern across weeks.
 
-If today needs to differ from the schedule, write `<data>/plans/<plan>/overrides/<date>.json`: a session spec, or `{"kind": "rest", "title": "...", "note": "..."}`. Set `"routine"` when it stands in for a rotation session. Then sync. Show the session in chat: scannable on a phone, with one line on why today looks like this.
+If today needs to differ from the schedule, write `<data>/plans/<plan>/overrides/<date>.json`: a session spec, or `{"kind": "rest", "title": "...", "note": "..."}`. Set `"routine"` when it stands in for a rotation session. When the person chooses to train while recovery reads red and the session's `note` carries its own go/no-go checks, set `"open_on_red": true` so the phone page opens it after they confirm those checks (otherwise the page shows a recovery day). Then sync. Show the session in chat: scannable on a phone, with one line on why today looks like this.
 
 ### `/sylvester:coach sync`
 Bring the phone and the data folder level:

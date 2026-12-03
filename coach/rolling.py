@@ -53,6 +53,9 @@ Plan folder (<data>/plans/<plan>/):
   overrides/YYYY-MM-DD.json  a day the Coach set by hand (a session spec, or {"kind": "rest", "title", "note"});
                   used as written. "routine" names the rotation routine it stands in for.
                   "battery" (a calibration battery id) makes the day that battery's tests on the phone.
+                  "open_on_red": true lets the phone page open the session while recovery reads red, after the
+                  person confirms the session's own go/no-go checks (in its "note"); pain 6+ or a signal at its
+                  recovery level still blocks it. Only for a session written with such checks.
 """
 
 import csv

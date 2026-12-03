@@ -431,18 +431,19 @@ function select(id) { state.selected = id; store.set("hgc.selected", id); render
 // RPE caps and stop text). A recovery day offers no lifting at all: the back routine (or other recovery routine) and a walk.
 function todayMode() {
   const rank = { easy: 1, recovery: 2, rest: 2 }, why = [], notes = [], stops = [];
-  let rpe = null, routine = null, signal = false;
+  let rpe = null, routine = null, signal = false, red = false, otherRecovery = false;
   let mode = null;
   const bump = (m, reason) => { if (!m) return; if (!mode || rank[m] > rank[mode]) mode = m; why.push(reason); };
   const r = state.status && state.status.recovery;
   if (r && (state.status.updated || "").slice(0, 10) >= localDay(new Date(Date.now() - 864e5))) {
-    if (r.status === "red") bump("recovery", "recovery is red");
+    if (r.status === "red") { bump("recovery", "recovery is red"); red = true; }
     else if (r.status === "amber") bump("easy", "recovery is amber");
   }
+  const bumpCheckin = (m, reason) => { bump(m, reason); if (m === "recovery" || m === "rest") otherRecovery = true; };
   const c = state.checkins.find(x => x.date === TODAY);
   if (c) {
     const pain = parseFloat(c.pain);
-    if (pain >= 6) bump("recovery", `pain ${pain}/10`); else if (pain >= 4) bump("easy", `pain ${pain}/10`);
+    if (pain >= 6) bumpCheckin("recovery", `pain ${pain}/10`); else if (pain >= 4) bump("easy", `pain ${pain}/10`);
     if (parseFloat(c.energy) <= 1) bump("easy", "energy 1/5");
     for (const sig of state.config.signals || []) {
       const v = parseFloat(c[sig.key]);
@@ -450,7 +451,7 @@ function todayMode() {
       const lvl = Object.keys(sig.levels || {}).map(Number).filter(l => v >= l).sort((a, b) => b - a)[0];
       if (lvl == null) continue;
       const act = typeof sig.levels[String(lvl)] === "string" ? { day: sig.levels[String(lvl)] } : sig.levels[String(lvl)];
-      bump(act.day, `${sig.label.toLowerCase()} ${v}`);
+      bumpCheckin(act.day, `${sig.label.toLowerCase()} ${v}`);
       signal = true;
       if (act.note) notes.push(act.note);
       if (act.rpe_cap) rpe = Math.min(rpe ?? 10, act.rpe_cap);
@@ -458,7 +459,23 @@ function todayMode() {
       if (act.day === "recovery" || act.day === "rest") { if (sig.stop) stops.push(sig.stop); }
     }
   }
-  return { mode, why, notes, stops, rpe, routine, signal };
+  // Red recovery is the only thing making today a recovery day (no pain 6+, no signal at its recovery level).
+  const redOnly = red && !otherRecovery;
+  return { mode, why, notes, stops, rpe, routine, signal, redOnly };
+}
+
+// A session the Coach wrote for today with "open_on_red": its own go/no-go checks replace the red-recovery block,
+// after the person confirms them. Pain 6+ or a signal at its recovery level still blocks it.
+function redKey(s) { return `hgc.redok.${s.id}.${TODAY}`; }
+function redOverrideCard(t, s) {
+  const back = state.sessions.find(x => x.id === "routine-" + (t.routine || "back")) || state.sessions.find(x => !x.date && /back/i.test(x.title || ""));
+  return $("div", { class: "card" },
+    $("h2", { text: "Recovery reads red" }),
+    $("p", { text: "The Coach set this session for today anyway, with its own checks. Go ahead only if every one of them is clear:" }),
+    s.coach_note && $("p", { class: "stop", text: s.coach_note }),
+    $("button", { type: "button", class: "primary", text: "Checks clear: open the session",
+      onclick: () => { store.set(redKey(s), true); renderSession(); } }),
+    back && $("p", { class: "small" }, "Not today? ", $("button", { type: "button", text: "Open " + back.title, onclick: () => select(back.id) }), " and an easy 20–30 min walk."));
 }
 
 // Recovery day: what to do instead of the session, and the session's own routine for it.
@@ -553,7 +570,9 @@ function renderSession() {
   {
     const t = todayMode(), recovery = t.mode === "recovery" || t.mode === "rest";
     const isRecoveryRoutine = !s.date && (s.id === "routine-" + (t.routine || "back") || /back/i.test(s.title || ""));
-    if (recovery && (s.date === TODAY || (!s.date && s.kind !== "assessment" && !isRecoveryRoutine))) { box.replaceChildren(recoveryCard(t, s)); return; }
+    const coachOpened = s.date === TODAY && s.open_on_red && s.kind !== "assessment" && t.redOnly;
+    if (coachOpened && !store.get(redKey(s))) { box.replaceChildren(redOverrideCard(t, s)); return; }
+    if (recovery && !coachOpened && (s.date === TODAY || (!s.date && s.kind !== "assessment" && !isRecoveryRoutine))) { box.replaceChildren(recoveryCard(t, s)); return; }
     if (s.kind === "assessment" && s.date === TODAY && t.signal) { box.replaceChildren(recoveryCard(t, s)); return; }
   }
   if (s.kind === "assessment") return renderAssessment(s, box);
