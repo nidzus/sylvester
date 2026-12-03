@@ -71,6 +71,17 @@ class Site(unittest.TestCase):
         site = build_site.build(out=str(DATA / "zoran" / "site-nofeed"))
         self.assertFalse((site / "feed.xml").exists())
 
+    def test_a_copy_to_share_logs_nothing_and_keeps_the_owners_settings(self):
+        site = build_site.build(out=str(DATA / "zoran" / "site-share"), url="https://example-share.netlify.app/", log=False)
+        page = (site / "index.html").read_text(encoding="utf-8")
+        self.assertIn('"forms":false', page)
+        self.assertIn('"feed":"https://example-share.netlify.app/feed.xml"', page)
+        feed = (site / "feed.xml").read_text(encoding="utf-8")
+        self.assertIn("https://example-share.netlify.app/audio/lesson-01.m4a", feed)
+        self.assertNotIn("example-zoran", feed)
+        settings = build_site.read_settings()
+        self.assertEqual(settings["base_url"], "https://example-zoran.netlify.app")   # the owner's address stays
+
 
 class Icons(unittest.TestCase):
     def test_the_drawn_icon_is_a_valid_png(self):

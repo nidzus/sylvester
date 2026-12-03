@@ -358,8 +358,9 @@ function renderLog() {
 function renderSync() {
   const waiting = S.sessions.filter(s => s.final && !s.synced).length;
   let line = '';
-  if (!S.sessions.length) line = 'Sessions are kept on this phone and sent to your data folder through Netlify.';
-  else if (!CFG.forms || location.protocol !== 'https:') line = `${S.sessions.length} sessions kept on this phone. Use Export log to move them.`;
+  if (!S.sessions.length) line = CFG.forms ? 'Sessions are kept on this phone and sent to your data folder through Netlify.'
+                                           : 'Sessions are kept only on this phone; nothing is sent anywhere.';
+  else if (!CFG.forms || location.protocol !== 'https:') line = `${S.sessions.length} sessions kept on this phone. Use Export log to save a copy.`;
   else line = waiting ? `${waiting} waiting to sync. ${S.syncNote || ''}` : 'All sessions synced.';
   $('syncLine').textContent = line;
 }
@@ -380,7 +381,7 @@ function renderLists() {
 }
 function renderFeed() {
   const box = $('feedBox');
-  if (!CFG.feed) { box.innerHTML = '<p class="p">The Podcasts feed appears here once the site address is set in Zoran\'s settings on your PC.</p>'; return; }
+  if (!CFG.feed) { box.innerHTML = '<p class="p">No Podcasts feed for this copy.</p>'; return; }
   const pod = 'podcast://' + CFG.feed.replace(/^https?:\/\//, '');
   box.innerHTML = `<div class="btns" style="margin-top:12px"><a class="go" style="display:grid;place-items:center;text-decoration:none" href="${esc(pod)}">Open in Podcasts</a><button class="ghost" type="button" id="copyFeed">Copy feed address</button></div>
     <p class="feed">${esc(CFG.feed)}</p>

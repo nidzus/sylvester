@@ -27,6 +27,16 @@ Reports go to `<data>/records/zoran_daily.csv` and `zoran_trends.md`, beside Syl
 
 Updating later is the same drag onto the Deploys page. Each production deploy uses 15 of the free plan's 300 monthly credits.
 
+## A copy to share
+
+A second Netlify project with the same lessons and no logging: each person's sessions stay on their own phone (history, streak, Export log), nothing is posted, and your log stays yours. Its address is `share_url` in `settings.json`.
+
+```
+python zoran/build_site.py --url <share_url> --no-log --out <data>/zoran/site-share
+```
+
+then deploy `<data>/zoran/site-share` to that project. Leave its form detection off and, if your Netlify account protects new projects with team login, turn that off for this project so friends can open it. Each update is another production deploy (15 credits).
+
 ## Every day
 
 On the phone, Begin. Sessions of 30 seconds or more are logged on the phone and posted to the site's form when they end. At home:

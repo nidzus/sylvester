@@ -165,13 +165,14 @@ def copy_if_changed(src, dst):
     return True
 
 
-def build(base_url=None, out=None):
+def build(base_url=None, out=None, url=None, log=True):
+    """url: this build's address only (a copy to share), not saved; log=False: sessions stay on the phone."""
     z = zoran_dir()
     settings = read_settings()
     if base_url is not None:
         settings["base_url"] = base_url.rstrip("/")
         paths.write_json(z / "settings.json", settings)
-    base = settings.get("base_url", "").rstrip("/")
+    base = (url or settings.get("base_url", "")).rstrip("/")
     cues_path = z / "audio" / "cues.json"
     if not cues_path.exists():
         sys.exit(f"No audio yet: {cues_path} is missing. Render it with zoran/tools/render_audio.py.")
@@ -183,7 +184,7 @@ def build(base_url=None, out=None):
     site.mkdir(parents=True, exist_ok=True)
 
     cfg = {"version": version, "base": base, "feed": f"{base}/feed.xml" if base else "",
-           "forms": bool(settings.get("forms", True)), "program": program_credit()}
+           "forms": bool(settings.get("forms", True)) and log, "program": program_credit()}
     js = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     page = template.replace("__CUES__", js(cues)).replace("__CFG__", js(cfg))
     (site / "index.html").write_text(page, encoding="utf-8", newline="\n")
@@ -211,8 +212,12 @@ def main():
     ap = argparse.ArgumentParser(description="Build Zoran's phone site (a folder for Netlify Drop).")
     ap.add_argument("--base-url", help="the site's address, e.g. https://zoran-imt-xxxx.netlify.app (saved)")
     ap.add_argument("--out", help="build somewhere else than <data>/zoran/site")
+    ap.add_argument("--url", help="a copy to share: its own address, for this build only (settings keep yours)")
+    ap.add_argument("--no-log", action="store_true", help="sessions stay on each phone; nothing is posted to Netlify")
     a = ap.parse_args()
-    build(a.base_url, a.out)
+    if a.url and not a.out:
+        ap.error("--url builds a copy: give it its own --out folder")
+    build(a.base_url, a.out, a.url, not a.no_log)
 
 
 if __name__ == "__main__":
