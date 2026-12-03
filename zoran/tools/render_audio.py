@@ -191,7 +191,8 @@ class AzureSpeaker:
     def __call__(self, text):
         import urllib.request
         from xml.sax.saxutils import escape
-        text = re.sub(r"\s+", " ", re.sub(r"[“”\"]", "", text)).strip()
+        text = re.sub(r"\s*\(([^)]*)\)", r", \1", text)      # parentheses as a spoken aside
+        text = re.sub(r"\s+", " ", re.sub(r"[“”„\"]", "", text)).strip()
         key = hashlib.sha1(json.dumps(["azure", self.voice, self.rate, text], ensure_ascii=False).encode()).hexdigest()[:16]
         path = self.cache / f"{key}.npy"
         if path.exists():
@@ -244,18 +245,44 @@ def secs(a):
     return len(a) / SR
 
 
+# The fixed phrases around the program's own text. A program in another language sets its own
+# under "phrases" (and "ordinals", spoken lesson numbers); {word} is the English number in words.
+PHRASES = {
+    "intro": "Lesson {word}. {topic}.", "close": "Lesson {word} is complete.", "label": "Lesson {id}",
+    "complete": "Lesson {id} is complete", "breathing": "Breathing", "breathe": "Breathe", "end": "End",
+    "breath_complete": "Breathing complete", "viz": "Visualize {viz}.", "viz_label": "Visualize",
+    "part": "Part · {text}", "title": "Lesson {id} · {topic}", "breath_title": "Breathing · {label}",
+    "episode": "Level {lvl}. Five minutes of paced breathing, then the lesson ({min} min): {thoughts}",
+    "breath_episode": "Paced breathing, {min} minutes. Higher tone: breathe in. Lower tone: breathe out.",
+}
+
+
+def phrases(prog):
+    return {**PHRASES, **(prog.get("phrases") or {})}
+
+
+def lesson_words(prog, L):
+    """Fields for the lesson phrases: id, n, word, ordinal (and Ordinal, capitalised), topic."""
+    n = roman(L["id"])
+    ords = prog.get("ordinals") or []
+    ordinal = ords[n - 1] if n <= len(ords) else words(n)
+    return {"id": L["id"], "n": n, "word": words(n), "ordinal": ordinal, "Ordinal": ordinal[:1].upper() + ordinal[1:],
+            "topic": L.get("topic_say") or L["topic"]}
+
+
 # ---------------------------------------------------------------- plans
 
 def lesson_plan(L, prog, say, warn, other=None, lang=None):
     """Lay out one lesson. Returns (events, items, main, total); events are (t, sound) or ('breathe', t, ...).
     With `other` (a speaker for `lang`), items carrying a `lang` translation are spoken and shown in it;
     their visualisation cue stays in the program's own voice."""
-    n = roman(L["id"])
+    P, w = phrases(prog), lesson_words(prog, L)
+    viz_gain = float(prog.get("viz_gain", 1.0))
     ev, items = [], []
     ev.append((0.0, bowl(0.34)))
-    intro = say(f"Lesson {words(n)}. {L['topic']}.")
+    intro = say(P["intro"].format(**w))
     ev.append((1.6, intro))
-    items.append({"k": "intro", "t0": 0.0, "text": f"Lesson {L['id']}", "sub": L["topic"]})
+    items.append({"k": "intro", "t0": 0.0, "text": P["label"].format(**w), "sub": L["topic"]})
 
     R = prog["ramp"]
     r0 = round(1.6 + secs(intro) + 1.8, 2)
@@ -265,7 +292,7 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
     cycles = int(round(R["seconds"] / (R["inhale"] + R["exhale"])))
     ev.append(("breathe", b0, R["inhale"], R["exhale"], cycles))
     b1 = b0 + cycles * (R["inhale"] + R["exhale"])
-    items.append({"k": "ramp", "t0": r0, "text": "Breathing", "sub": R["label"],
+    items.append({"k": "ramp", "t0": r0, "text": P["breathing"], "sub": R["label"],
                   "breath": {"b0": b0, "inhale": R["inhale"], "exhale": R["exhale"], "cycles": cycles}})
     ev.append((b1 + 0.4, bowl(0.24)))
     main = round(b1 + 0.2, 2)
@@ -275,7 +302,7 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
         if pi > 0:
             ev.append((t, bowl(0.2)))
             t += 4.0
-        h = say(p["n"] + ".")
+        h = say(p.get("say") or p["n"] + ".")
         items.append({"k": "head", "t0": round(t, 2), "text": p["n"], "part": pi, "note": p.get("note")})
         ev.append((t, h))
         t += secs(h) + 2.5
@@ -283,11 +310,11 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
             if other and x.get(lang):
                 line = x.get(lang + "_say") or x[lang]
                 a = other(line)
-                if x.get("viz"):
-                    a = join(a, say(f"Visualize {x['viz']}."))
             else:
-                line = (x.get("say") or x["t"]) + (f" Visualize {x['viz']}." if x.get("viz") else "")
+                line = x.get("say") or x["t"]
                 a = say(line)
+            if x.get("viz"):   # the visualisation cue: its own phrase, a pause after the thought, at viz_gain
+                a = join(a, say(P["viz"].format(viz=x["viz"])) * viz_gain)
             if secs(a) > x["s"] - 1:
                 warn(f"lesson {L['id']}: {secs(a):.1f}s of speech in a {x['s']}s slot: {line}")
             translated = bool(other and x.get(lang))
@@ -304,29 +331,29 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
     end = t
     for dt in (0.3, 4.3, 8.3):
         ev.append((end + dt, bowl(0.3)))
-    close = say(f"Lesson {words(n)} is complete.")
+    close = say(P["close"].format(**w))
     ev.append((end + 13.0, close))
     total = end + 13.0 + secs(close) + 3.0
-    items.append({"k": "end", "t0": round(end, 2), "text": "End", "sub": f"Lesson {L['id']} is complete"})
+    items.append({"k": "end", "t0": round(end, 2), "text": P["end"], "sub": P["complete"].format(**w)})
     return ev, items, main, total
 
 
-def breath_plan(B, say):
+def breath_plan(B, say, P=PHRASES):
     ev, items = [(0.0, bowl(0.34))], []
     intro = say(B["say"])
     ev.append((1.6, intro))
-    items.append({"k": "intro", "t0": 0.0, "text": "Breathing", "sub": B["label"]})
+    items.append({"k": "intro", "t0": 0.0, "text": P["breathing"], "sub": B["label"]})
     b0 = round(1.6 + secs(intro) + 2.5, 2)
     per = B["inhale"] + B["exhale"]
     cycles = int(round(B["minutes"] * 60 / per))
     ev.append(("breathe", b0, B["inhale"], B["exhale"], cycles))
     b1 = b0 + cycles * per
-    items.append({"k": "breath", "t0": b0, "text": "Breathe", "sub": B["label"],
+    items.append({"k": "breath", "t0": b0, "text": P["breathe"], "sub": B["label"],
                   "breath": {"b0": b0, "inhale": B["inhale"], "exhale": B["exhale"], "cycles": cycles}})
     for dt in (0.4, 4.4, 8.4):
         ev.append((b1 + dt, bowl(0.3)))
     total = b1 + 14.0
-    items.append({"k": "end", "t0": round(b1, 2), "text": "End", "sub": "Breathing complete"})
+    items.append({"k": "end", "t0": round(b1, 2), "text": P["end"], "sub": P["breath_complete"]})
     return ev, items, b0, total
 
 
@@ -371,13 +398,13 @@ def encode(x, out, meta, chapters, bitrate="48k"):
     return out.stat().st_size
 
 
-def chapter_title(it):
+def chapter_title(it, P=PHRASES):
     if it["k"] == "intro":
         return f"{it['text']} · {it['sub']}"
     if it["k"] in ("ramp", "breath"):
         return f"{it['text']} · {it['sub']}"
     if it["k"] == "head":
-        return f"Part · {it['text']}"
+        return P["part"].format(text=it["text"])
     return it["text"]
 
 
@@ -385,14 +412,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("program")
     ap.add_argument("out")
-    ap.add_argument("--model", required=True)
-    ap.add_argument("--voices", required=True)
+    ap.add_argument("--model", help="Kokoro ONNX model (not needed when the program's engine is azure)")
+    ap.add_argument("--voices", help="Kokoro voices file (not needed when the program's engine is azure)")
     ap.add_argument("--voice")
     ap.add_argument("--speed", type=float)
     ap.add_argument("--only", help="comma-separated lesson ids and/or breath ids")
     ap.add_argument("--cache")
     ap.add_argument("--lang", help="speak and show the prayers' translation in this language (e.g. sr; see translate.py)")
-    ap.add_argument("--azure", help="Azure Speech key file, JSON {key, region}, for --lang")
+    ap.add_argument("--azure", help="Azure Speech key file, JSON {key, region}: for --lang, or a program whose engine is azure")
     ap.add_argument("--lang-voice", help="Azure voice for --lang (default: the program's '<lang>_voice')")
     a = ap.parse_args()
 
@@ -401,13 +428,23 @@ def main():
     speed = a.speed or prog.get("speed", 0.9)
     out = Path(a.out)
     cache = Path(a.cache) if a.cache else out / ".phrases"
-    say = Speaker(a.model, a.voices, voice, speed, prog.get("pronounce"), cache)
+    engine = prog.get("engine", "kokoro")
+    rate = f"{round((speed - 1) * 100):+d}%"
+    if engine == "azure":   # the whole program spoken by an Azure neural voice ("voice" names it)
+        if not a.azure:
+            sys.exit("This program's engine is azure: pass --azure <key file>.")
+        say = AzureSpeaker(a.azure, voice, rate, cache)
+    else:
+        if not (a.model and a.voices):
+            sys.exit("Kokoro needs --model and --voices.")
+        say = Speaker(a.model, a.voices, voice, speed, prog.get("pronounce"), cache)
+    P = phrases(prog)
     other, lang_voice = None, None
     if a.lang:
         lang_voice = a.lang_voice or prog.get(a.lang + "_voice")
         if not (a.azure and lang_voice):
             sys.exit(f"--lang {a.lang} needs --azure <key file> and a voice (--lang-voice or '{a.lang}_voice' in the program)")
-        other = AzureSpeaker(a.azure, lang_voice, f"{round((speed - 1) * 100):+d}%", cache)
+        other = AzureSpeaker(a.azure, lang_voice, rate, cache)
     only = set(a.only.split(",")) if a.only else None
     warnings = []
 
@@ -428,11 +465,11 @@ def main():
         items = finish_items(items, total)
         x = mix(ev, total)
         f = out / f"lesson-{n:02d}.m4a"
-        meta = {"title": f"Lesson {L['id']} · {L['topic']}", "artist": "Zoran", "album_artist": "Zoran",
+        meta = {"title": P["title"].format(**lesson_words(prog, L)), "artist": "Zoran", "album_artist": "Zoran",
                 "album": prog.get("title", "Zoran"), "track": f"{n}/{count}", "genre": "Meditation",
-                "date": str(date.today().year), "comment": f"{prog.get('title', '')}: {prog.get('authors', '')}. Voice: Kokoro {voice}"
-                + (f"; prayers: Azure {lang_voice}." if other else ".")}
-        size = encode(x, f, meta, [(it["t0"], it["t1"], chapter_title(it)) for it in items])
+                "date": str(date.today().year), "comment": f"{prog.get('title', '')}: {prog.get('authors', '')}. Voice: "
+                + ("Azure" if engine == "azure" else "Kokoro") + f" {voice}" + (f"; prayers: Azure {lang_voice}." if other else ".")}
+        size = encode(x, f, meta, [(it["t0"], it["t1"], chapter_title(it, P)) for it in items])
         lessons.append({"id": L["id"], "n": n, "lvl": L.get("lvl"), "topic": L["topic"], "after": L.get("after", ""),
                         "file": f"audio/{f.name}", "bytes": size, "dur": round(total, 2), "main": main_t,
                         "parts": [{"n": p["n"], "note": p.get("note")} for p in L["parts"]], "items": items})
@@ -443,18 +480,19 @@ def main():
             if ("B", B["id"]) in old:
                 breaths.append(old[("B", B["id"])])
             continue
-        ev, items, b0, total = breath_plan(B, say)
+        ev, items, b0, total = breath_plan(B, say, P)
         items = finish_items(items, total)
         x = mix(ev, total)
         f = out / f"breath-{B['id']}.m4a"
-        meta = {"title": f"Breathing · {B['label']}", "artist": "Zoran", "album_artist": "Zoran",
+        meta = {"title": P["breath_title"].format(label=B["label"]), "artist": "Zoran", "album_artist": "Zoran",
                 "album": prog.get("title", "Zoran"), "genre": "Meditation", "date": str(date.today().year)}
-        size = encode(x, f, meta, [(it["t0"], it["t1"], chapter_title(it)) for it in items])
+        size = encode(x, f, meta, [(it["t0"], it["t1"], chapter_title(it, P)) for it in items])
         breaths.append({"id": B["id"], "label": B["label"], "default": bool(B.get("default")), "file": f"audio/{f.name}",
                         "bytes": size, "dur": round(total, 2), "items": items})
         print(f"breath {B['id']:>8}  {total / 60:5.1f} min  {size / 1e6:5.2f} MB", flush=True)
 
-    cues = {"version": 1, "voice": voice, "speed": speed, "rendered": date.today().isoformat(),
+    cues = {"version": 1, "voice": voice, "engine": engine, "speed": speed, "rendered": date.today().isoformat(),
+            "phrases": {k: P[k] for k in ("viz_label", "title", "breath_title", "episode", "breath_episode")},
             **({"lang": a.lang, "lang_voice": lang_voice} if other else {}),
             "levels": prog.get("levels", {}), "title": prog.get("title", ""),
             "lessons": sorted(lessons, key=lambda c: c["n"]), "breaths": breaths}

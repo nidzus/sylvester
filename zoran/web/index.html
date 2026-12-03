@@ -288,6 +288,7 @@ const ease = x => (1 - Math.cos(Math.PI * Math.min(1, Math.max(0, x)))) / 2;
 const lessonById = id => CUES.lessons.find(l => l.id === id) || CUES.lessons[0];
 const breathById = id => CUES.breaths.find(b => b.id === id) || CUES.breaths.find(b => b.default) || CUES.breaths[0];
 const LV = CUES.levels || {};
+const VIZ = (CUES.phrases && CUES.phrases.viz_label) || 'Visualize';   // the program's own word for it
 
 let S = load();
 function load() {
@@ -576,7 +577,7 @@ function drawRing() {
 }
 function renderScript() {
   const tr = P.tr;
-  const row = (it, i) => `<li data-i="${i}"><span class="dur">${fmt(it.t1 - it.t0)}</span><span class="txt">${esc(it.text)}${it.sub && it.k !== 'intro' ? `<em>${esc(it.sub)}</em>` : ''}${it.viz ? `<em>Visualize ${esc(it.viz)}</em>` : ''}${it.note ? `<em>${esc(it.note)}</em>` : ''}</span></li>`;
+  const row = (it, i) => `<li data-i="${i}"><span class="dur">${fmt(it.t1 - it.t0)}</span><span class="txt">${esc(it.text)}${it.sub && it.k !== 'intro' ? `<em>${esc(it.sub)}</em>` : ''}${it.viz ? `<em>${esc(VIZ)} ${esc(it.viz)}</em>` : ''}${it.note ? `<em>${esc(it.note)}</em>` : ''}</span></li>`;
   let h = '<ol>';
   tr.items.forEach((it, i) => {
     if (it.k === 'head') { h += `</ol><h3>${esc(it.text)}</h3>${it.note ? `<p class="pnote">${esc(it.note)}</p>` : ''}<ol>`; return; }
@@ -625,7 +626,7 @@ function paint(t) {
   else {
     const partName = tr.parts[it.part] ? tr.parts[it.part].n : '';
     const nxt = tr.items[i + 1];
-    setCenter(partName, it.text, it.viz ? 'Visualize ' + it.viz : '', fmt(it.t1 - t), nxt && nxt.k !== 'end' ? 'to the next thought' : 'to the end');
+    setCenter(partName, it.text, it.viz ? VIZ + ' ' + it.viz : '', fmt(it.t1 - t), nxt && nxt.k !== 'end' ? 'to the next thought' : 'to the end');
   }
   $('orb').setAttribute('r', (orb * 150).toFixed(1));
   dotAt(t);
@@ -784,7 +785,7 @@ window.addEventListener('pageshow', e => { if (e.persisted && P.a && P.a.paused)
 window.addEventListener('pagehide', () => savePos(true));
 window.addEventListener('online', sync);
 
-$('voiceLine').textContent = `Voice: Kokoro ${CUES.voice} (synthetic)${CUES.lang_voice ? `; prayers: Azure ${CUES.lang_voice}` : ''}, speed ${CUES.speed}. Rendered ${CUES.rendered}.`;
+$('voiceLine').textContent = `Voice: ${CUES.engine === 'azure' ? 'Azure' : 'Kokoro'} ${CUES.voice} (synthetic)${CUES.lang_voice ? `; prayers: Azure ${CUES.lang_voice}` : ''}, speed ${CUES.speed}. Rendered ${CUES.rendered}.`;
 $('verLine').textContent = `Zoran ${CFG.version}`;
 $('progLine').textContent = CFG.program ? `Program: ${CFG.program}. Text and timing from your copy of the program.` : '';
 renderAll(); renderFeed(); sync();

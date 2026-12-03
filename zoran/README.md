@@ -57,6 +57,10 @@ python zoran/tools/render_audio.py <data>/zoran/program/program.json <data>/zora
 
 The translated lines are spoken by an Azure neural voice (the program's `sr_voice`, e.g. `sr-Latn-RS-SophieNeural`); the key file is `{"key", "region"}` and is never printed. Each phrase goes to Azure once and is cached; playback never calls it.
 
+### A whole program in another language
+
+A program can also be written entirely in its own language and spoken by Azure throughout. In `program.json`: `"engine": "azure"` and `"voice": "<Azure voice>"`; `"phrases"` for the fixed lines around the program's text (lesson intro and close, "Breathing", "End", the visualisation cue and its label, Podcasts titles; English defaults in `render_audio.py`), `"ordinals"` for spoken lesson numbers, optional `say` on any item or part and `topic_say` on a lesson when the spoken form differs from the screen. `"viz_gain"` sets the visualisation cue's loudness against its thought (e.g. `0.7`). Then render with `--azure <key file>` and no Kokoro files. The page's buttons and menus stay in English.
+
 ## Privacy
 
 The site is unlisted and tells search engines to stay away, but anyone with the address can open it. A session posts only its id, date, time, time zone, lesson or pattern, planned and heard seconds, whether it reached the end, whether it began with breathing, the optional 1 to 5 rating and note, and where it was played. Nothing from the health data goes to the phone or to Netlify.

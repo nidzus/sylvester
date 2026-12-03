@@ -40,6 +40,13 @@ def read_settings():
     return paths.read_json(zoran_dir() / "settings.json", {}) or {}
 
 
+PHRASES = {   # English defaults; render_audio.py writes the program's own into cues.json
+    "title": "Lesson {id} · {topic}", "breath_title": "Breathing · {label}",
+    "episode": "Level {lvl}. Five minutes of paced breathing, then the lesson ({min} min): {thoughts}",
+    "breath_episode": "Paced breathing, {min} minutes. Higher tone: breathe in. Lower tone: breathe out.",
+}
+
+
 def program_credit():
     """The page footer's credit line, from the program file in the data folder (never from this folder)."""
     p = paths.read_json(zoran_dir() / "program" / "program.json", {}) or {}
@@ -118,17 +125,17 @@ def feed_xml(cues, base, cover):
     items = []
     episodes = [("lesson", c) for c in cues["lessons"]] + [("breath", c) for c in cues["breaths"]]
     total = len(episodes)
+    P = {**PHRASES, **(cues.get("phrases") or {})}   # the program's own words, when it has them
     for i, (kind, c) in enumerate(episodes):
         when = rendered - timedelta(minutes=total - i)   # program order, oldest first
         if kind == "lesson":
-            title = f"Lesson {c['id']} · {c['topic']}"
+            title = P["title"].format(id=c["id"], topic=c["topic"])
             thoughts = [it["text"] for it in c["items"] if it["k"] not in ("intro", "ramp", "head", "end")]
-            desc = (f"Level {c.get('lvl', '')}. Five minutes of paced breathing, then the lesson "
-                    f"({round((c['dur'] - c['main']) / 60)} min): " + " · ".join(thoughts))
+            desc = P["episode"].format(lvl=c.get("lvl", ""), min=round((c["dur"] - c["main"]) / 60), thoughts=" · ".join(thoughts))
             extra = f"<itunes:episode>{c['n']}</itunes:episode><itunes:episodeType>full</itunes:episodeType>"
         else:
-            title = f"Breathing · {c['label']}"
-            desc = f"Paced breathing, {round((c['dur'] - 14) / 60)} minutes. Higher tone: breathe in. Lower tone: breathe out."
+            title = P["breath_title"].format(label=c["label"])
+            desc = P["breath_episode"].format(min=round((c["dur"] - 14) / 60))
             extra = "<itunes:episodeType>bonus</itunes:episodeType>"
         url = f"{base}/{c['file']}"
         guid = f"zoran-{c['file']}-{cues.get('rendered', '')}"
