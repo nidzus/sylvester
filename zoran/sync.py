@@ -17,6 +17,7 @@ Standard library only. The token is read, never printed.
 import argparse
 import csv
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -28,7 +29,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from core import paths  # noqa: E402
 
-COLS = ["id", "date", "time", "tz", "kind", "item", "planned_s", "done_s", "completed", "ramp", "focus", "via", "note"]
+COLS = ["id", "date", "time", "tz", "kind", "item", "planned_s", "done_s", "completed", "ramp", "focus", "via", "note",
+        "lang"]   # lang: the lessons' language on the phone (sr, en); empty for sessions logged before there were two
 API = "https://api.netlify.com/api/v1"
 FORM = "zoran-session"
 
@@ -56,6 +58,7 @@ def clean(row):
     r["ramp"] = "1" if r["ramp"] in ("1", "true", "True") else "0"
     r["focus"] = r["focus"] if r["focus"] in ("1", "2", "3", "4", "5") else ""
     r["note"] = r["note"][:200]
+    r["lang"] = r["lang"].lower() if re.fullmatch(r"[A-Za-z]{2,3}", r["lang"]) else ""
     return r
 
 

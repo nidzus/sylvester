@@ -1,6 +1,7 @@
 """Zoran: the phone site build, the log merge and the practice-recovery join (made-up data, no network)."""
 
 import csv
+import json
 import os
 import unittest
 import xml.dom.minidom
@@ -83,6 +84,56 @@ class Site(unittest.TestCase):
         self.assertEqual(settings["base_url"], "https://example-zoran.netlify.app")   # the owner's address stays
 
 
+class Editions(unittest.TestCase):
+    """Two languages: the main edition in audio/, a second in audio/en/; one page, a feed each."""
+
+    def setUp(self):
+        sr = dict(json.loads(json.dumps(LESSON)), topic="Izmišljena lekcija")
+        write("zoran/audio/cues.json", {"version": 1, "voice": "sr-Latn-RS-SophieNeural", "engine": "azure", "speed": 0.9,
+                                        "rendered": "2026-01-05", "levels": {"1": "Jedan"}, "lessons": [sr], "breaths": [BREATH]})
+        en_lesson = dict(json.loads(json.dumps(LESSON)), file="audio/en/lesson-01.m4a")
+        en_breath = dict(json.loads(json.dumps(BREATH)), file="audio/en/breath-6-4-6.m4a")
+        write("zoran/audio/en/cues.json", {"version": 1, "language": "en", "voice": "af_heart", "speed": 0.9,
+                                           "rendered": "2026-01-05", "levels": {"1": "One"}, "lessons": [en_lesson], "breaths": [en_breath]})
+        for rel in ("zoran/audio/lesson-01.m4a", "zoran/audio/breath-6-4-6.m4a",
+                    "zoran/audio/en/lesson-01.m4a", "zoran/audio/en/breath-6-4-6.m4a"):
+            write(rel, "fake")
+        write("zoran/settings.json", {"base_url": "https://example-zoran.netlify.app"})
+        for name in build_site.ICON_FILES + ("cover.jpg",):
+            write("zoran/assets/" + name, "img")
+
+    def tearDown(self):
+        for rel in ("zoran/audio/en/cues.json", "zoran/audio/en/lesson-01.m4a", "zoran/audio/en/breath-6-4-6.m4a"):
+            remove(rel)
+
+    def test_both_languages_reach_the_page_and_each_has_its_feed(self):
+        site = build_site.build(out=str(DATA / "zoran" / "site-two"))
+        page = (site / "index.html").read_text(encoding="utf-8")
+        self.assertIn('"langs":["sr","en"]', page)                 # the main edition first: the page's default
+        self.assertIn("Izmišljena lekcija", page)
+        self.assertIn("A made-up lesson", page)
+        self.assertIn('"en":"https://example-zoran.netlify.app/feed-en.xml"', page)
+        self.assertTrue((site / "audio" / "en" / "lesson-01.m4a").exists())
+        sr = xml.dom.minidom.parse(str(site / "feed.xml"))
+        en = xml.dom.minidom.parse(str(site / "feed-en.xml"))
+        self.assertEqual(sr.getElementsByTagName("title")[0].firstChild.data, "Zoran · srpski")
+        self.assertEqual(sr.getElementsByTagName("language")[0].firstChild.data, "sr")
+        self.assertEqual([e.getAttribute("url") for e in en.getElementsByTagName("enclosure")],
+                         ["https://example-zoran.netlify.app/audio/en/lesson-01.m4a",
+                          "https://example-zoran.netlify.app/audio/en/breath-6-4-6.m4a"])
+
+    def test_settings_order_picks_the_default_language(self):
+        write("zoran/settings.json", {"base_url": "https://example-zoran.netlify.app", "languages": ["en", "sr"]})
+        page = (build_site.build(out=str(DATA / "zoran" / "site-en-first")) / "index.html").read_text(encoding="utf-8")
+        self.assertIn('"langs":["en","sr"]', page)
+        self.assertIn('"feed":"https://example-zoran.netlify.app/feed.xml"', page)   # feed.xml stays the main edition's
+
+    def test_an_editions_language_comes_from_its_voice_when_unrecorded(self):
+        self.assertEqual(build_site.language_of({"voice": "sr-Latn-RS-SophieNeural", "engine": "azure"}), "sr")
+        self.assertEqual(build_site.language_of({"voice": "bf_emma"}), "en")
+        self.assertEqual(build_site.language_of({"language": "hr", "voice": "af_heart"}), "hr")
+
+
 class Icons(unittest.TestCase):
     def test_the_drawn_icon_is_a_valid_png(self):
         data = icons.png(icons.render(24))
@@ -107,6 +158,11 @@ class Log(unittest.TestCase):
         self.assertEqual(rows["s1"]["done_s"], "1700")
         self.assertEqual(rows["s1"]["focus"], "4")
         self.assertEqual(added, 1)
+
+    def test_the_language_is_kept_and_nonsense_dropped(self):
+        self.assertEqual(sync.clean(dict(session("s3", "2026-01-06"), lang="SR"))["lang"], "sr")
+        self.assertEqual(sync.clean(dict(session("s4", "2026-01-06"), lang="<b>"))["lang"], "")
+        self.assertEqual(sync.clean(session("s5", "2026-01-06"))["lang"], "")   # logged before there were two
 
     def test_numbers_are_clamped_and_text_trimmed(self):
         r = sync.clean(dict(session("s2", "2026-01-06"), done_s="99999", note="x" * 500, focus="9"))

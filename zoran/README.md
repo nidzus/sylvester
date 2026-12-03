@@ -71,6 +71,25 @@ The translated lines are spoken by an Azure neural voice (the program's `sr_voic
 
 A program can also be written entirely in its own language and spoken by Azure throughout. In `program.json`: `"engine": "azure"` and `"voice": "<Azure voice>"`; `"phrases"` for the fixed lines around the program's text (lesson intro and close, "Breathing", "End", the visualisation cue and its label, Podcasts titles; English defaults in `render_audio.py`), `"ordinals"` for spoken lesson numbers, optional `say` on any item or part and `topic_say` on a lesson when the spoken form differs from the screen. `"viz_gain"` sets the visualisation cue's loudness against its thought (e.g. `0.7`). Then render with `--azure <key file>` and no Kokoro files. The page's buttons and menus stay in English.
 
+### Two languages on one site
+
+The page can offer the same lessons in two languages, switched with **SR | EN** at the top: audio, thoughts on screen, lesson names and the Podcasts feed all follow the switch; buttons and menus stay in English. Each language is a whole program of its own, with the same lessons, parts and timing:
+
+| | Main language (the page's default) | Second language |
+|---|---|---|
+| Program | `program/program.json` | `program/program_<lang>.json`, e.g. `program_en.json` |
+| Audio | `audio/` | `audio/<lang>/` |
+| Podcasts | `feed.xml` | `feed-<lang>.xml` |
+
+Give each program a `"lang"` (`"sr"`, `"en"`). Render the second one into its folder; its files are then listed as `audio/en/...`:
+
+```
+python zoran/tools/render_audio.py <data>/zoran/program/program_en.json <data>/zoran/audio/en \
+    --model <data>/zoran/models/kokoro-v1.0.onnx --voices <data>/zoran/models/voices-v1.0.bin
+```
+
+`build_site.py` picks up every rendered language (the main one first, or the order in `settings.json` `"languages"`, e.g. `["en", "sr"]`). Sessions record the language they were played in (`lang` in `sessions.csv`); a lesson's full days count in either language.
+
 ## Privacy
 
 The site is unlisted and tells search engines to stay away, but anyone with the address can open it. A session posts only its id, date, time, time zone, lesson or pattern, planned and heard seconds, whether it reached the end, whether it began with breathing, the optional 1 to 5 rating and note, and where it was played. Nothing from the health data goes to the phone or to Netlify.

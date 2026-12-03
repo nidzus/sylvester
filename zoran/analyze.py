@@ -157,6 +157,10 @@ def analyze(today=None):
     base = [r for r in rows if d(r["date"]) < first]
     last7 = [r for r in rows if d(r["date"]) > today - timedelta(days=7)]
     last28 = [r for r in rows if d(r["date"]) > today - timedelta(days=28)]
+    by_lang = {}
+    for s in sessions:   # minutes per language, once the phone logs it
+        if s.get("lang"):
+            by_lang[s["lang"]] = by_lang.get(s["lang"], 0) + (num(s.get("done_s")) or 0) / 60
     lesson_counts = {}
     for s in sessions:
         if s.get("kind") == "lesson" and s.get("completed") == "1":
@@ -170,6 +174,7 @@ def analyze(today=None):
          f"- Since the start: {sum(r['practised'] for r in since)} of {len(since)} days, "
          f"{round(sum(r['lesson_min'] for r in since))} min of lessons, {round(sum(r['breath_min'] for r in since))} min of breathing.",
          "- Full lessons: " + (", ".join(f"{k} ×{v}" for k, v in sorted(lesson_counts.items(), key=lambda kv: kv[0])) or "none yet") + ".",
+         *(["- By language: " + ", ".join(f"{k.upper()} {round(v)} min" for k, v in sorted(by_lang.items())) + "."] if len(by_lang) > 1 else []),
          "", "## Recovery on practice days", "",
          "| Measure | Practice days | Other days since start | 4 weeks before | Spearman r with minutes (n) | Needs |r| ≥ |",
          "|---|---|---|---|---|---|"]

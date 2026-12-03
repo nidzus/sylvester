@@ -9,6 +9,11 @@ Reads <data>/zoran/audio (the lesson audio and cues.json from tools/render_audio
 built in), its service worker, manifest and icons, the audio, and feed.xml, a private podcast
 feed for Apple Podcasts (only when the site address is known).
 
+Every language the program has been rendered in is an edition: the main one in audio/, others
+in audio/<lang>/ (e.g. audio/en). The page switches between them (SR | EN) and each gets its own
+feed: feed.xml for the main edition, feed-<lang>.xml for the others. settings.json "languages"
+(e.g. ["sr", "en"]) sets their order; the first is the page's default.
+
 Standard library only. Nothing personal is written into this folder: the program, the audio and
 the site address all live in the data folder.
 """
@@ -58,6 +63,41 @@ def program_credit():
 def site_version(cues_text, template):
     h = hashlib.sha1((cues_text + template).encode("utf-8")).hexdigest()[:8]
     return f"{datetime.now():%Y.%m.%d}-{h}"
+
+
+LANGUAGE_NAMES = {"sr": "srpski", "hr": "hrvatski", "bs": "bosanski", "en": "English", "de": "Deutsch",
+                  "fr": "français", "es": "español", "it": "italiano", "ru": "русский"}
+KOKORO_LANGS = {"a": "en", "b": "en", "e": "es", "f": "fr", "h": "hi", "i": "it", "j": "ja", "p": "pt", "z": "zh"}
+
+
+def language_of(cues):
+    """An edition's language: cues.json "language" (render_audio.py writes it), else its voice's."""
+    if cues.get("language"):
+        return cues["language"]
+    voice = cues.get("voice", "")
+    if cues.get("engine") == "azure" and "-" in voice:
+        return voice.split("-")[0].lower()
+    return KOKORO_LANGS.get(voice[:1], "en")
+
+
+def editions(z, order=None):
+    """[(lang, cues_text, cues, feed_name)]: the main edition (audio/cues.json) and each audio/<lang>/cues.json,
+    in settings' "languages" order when given (main first otherwise)."""
+    found = []
+    for path in [z / "audio" / "cues.json"] + sorted((z / "audio").glob("*/cues.json")):
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        cues = json.loads(text)
+        lang = language_of(cues)
+        if any(lang == f[0] for f in found):
+            print(f"Skipped {path}: a second edition in '{lang}'.")
+            continue
+        found.append((lang, text, cues, "feed.xml" if not found else f"feed-{lang}.xml"))
+    if order:
+        rank = {lang: i for i, lang in enumerate(order)}
+        found.sort(key=lambda e: rank.get(e[0], len(rank)))
+    return found
 
 
 SW = """// Zoran's service worker: the page works offline; audio always streams (range requests stay native).
@@ -118,7 +158,7 @@ def place_images(site):
     return "cover.png"
 
 
-def feed_xml(cues, base, cover):
+def feed_xml(cues, base, cover, show="Zoran", lang="en"):
     """A private podcast feed: every lesson and breathing track as an episode, in program order."""
     base = base.rstrip("/")
     rendered = datetime.fromisoformat(cues.get("rendered", "2026-01-01")).replace(hour=6, tzinfo=timezone.utc)
@@ -148,7 +188,7 @@ def feed_xml(cues, base, cover):
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" '
         'xmlns:content="http://purl.org/rss/1.0/modules/content/">\n<channel>'
-        f"<title>Zoran</title><link>{escape(base)}/</link><language>en</language>"
+        f"<title>{escape(show)}</title><link>{escape(base)}/</link><language>{escape(lang)}</language>"
         f"<description>{escape(cues.get('title') or 'Zoran')}: lessons and paced breathing. Private feed.</description>"
         "<itunes:author>Zoran</itunes:author><itunes:type>serial</itunes:type><itunes:explicit>false</itunes:explicit>"
         "<itunes:block>Yes</itunes:block>"
@@ -173,20 +213,20 @@ def build(base_url=None, out=None, url=None, log=True):
         settings["base_url"] = base_url.rstrip("/")
         paths.write_json(z / "settings.json", settings)
     base = (url or settings.get("base_url", "")).rstrip("/")
-    cues_path = z / "audio" / "cues.json"
-    if not cues_path.exists():
-        sys.exit(f"No audio yet: {cues_path} is missing. Render it with zoran/tools/render_audio.py.")
-    cues_text = cues_path.read_text(encoding="utf-8")
-    cues = json.loads(cues_text)
+    eds = editions(z, settings.get("languages"))
+    if not eds:
+        sys.exit(f"No audio yet: {z / 'audio' / 'cues.json'} is missing. Render it with zoran/tools/render_audio.py.")
     template = (WEB / "index.html").read_text(encoding="utf-8")
-    version = site_version(cues_text, template)
+    version = site_version("".join(e[1] for e in eds), template)
     site = Path(out) if out else z / "site"
     site.mkdir(parents=True, exist_ok=True)
 
-    cfg = {"version": version, "base": base, "feed": f"{base}/feed.xml" if base else "",
+    feeds = {lang: f"{base}/{feed_name}" if base else "" for lang, _, _, feed_name in eds}
+    main_feed = next((f"{base}/feed.xml" for e in eds if e[3] == "feed.xml"), "") if base else ""
+    cfg = {"version": version, "base": base, "feed": main_feed, "feeds": feeds, "langs": [e[0] for e in eds],
            "forms": bool(settings.get("forms", True)) and log, "program": program_credit()}
     js = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    page = template.replace("__CUES__", js(cues)).replace("__CFG__", js(cfg))
+    page = template.replace("__EDITIONS__", js({lang: cues for lang, _, cues, _ in eds})).replace("__CFG__", js(cfg))
     (site / "index.html").write_text(page, encoding="utf-8", newline="\n")
     (site / "sw.js").write_text(SW.replace("__VERSION__", version), encoding="utf-8", newline="\n")
     (site / "manifest.webmanifest").write_text(json.dumps(MANIFEST, indent=1), encoding="utf-8", newline="\n")
@@ -194,17 +234,21 @@ def build(base_url=None, out=None, url=None, log=True):
     (site / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8", newline="\n")
     cover = place_images(site)
     copied = 0
-    files = [c["file"] for c in cues["lessons"]] + [c["file"] for c in cues["breaths"]]
-    for rel in files:
-        copied += copy_if_changed(z / rel, site / rel)
-    for c in cues["lessons"] + cues["breaths"]:   # the feed's enclosure lengths: the files as they are
-        c["bytes"] = (site / c["file"]).stat().st_size
-    feed = site / "feed.xml"
-    if base:
-        feed.write_text(feed_xml(cues, base, cover), encoding="utf-8", newline="\n")
+    for lang, _, cues, feed_name in eds:
+        for c in cues["lessons"] + cues["breaths"]:
+            copied += copy_if_changed(z / c["file"], site / c["file"])
+            c["bytes"] = (site / c["file"]).stat().st_size   # the feed's enclosure lengths: the files as they are
+        if base:
+            show = "Zoran" if len(eds) == 1 else f"Zoran · {LANGUAGE_NAMES.get(lang, lang)}"
+            (site / feed_name).write_text(feed_xml(cues, base, cover, show, lang), encoding="utf-8", newline="\n")
     size = sum(p.stat().st_size for p in site.rglob("*") if p.is_file())
     print(f"Built {site}  ({size / 1e6:.1f} MB, version {version}, {copied} audio files copied)")
-    print(f"Podcast feed: {cfg['feed']}" if base else "No site address yet: run again with --base-url to add the podcast feed.")
+    print(f"Languages: {', '.join(e[0] for e in eds)} (page default: {eds[0][0]})")
+    for lang, url_ in feeds.items():
+        if url_:
+            print(f"Podcast feed ({lang}): {url_}")
+    if not base:
+        print("No site address yet: run again with --base-url to add the podcast feeds.")
     return site
 
 
