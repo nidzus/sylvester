@@ -10,7 +10,7 @@
     python sylvester.py pull [source]       pull wearable data now (default: every connected source)
     python sylvester.py import apple         rebuild Apple Health CSVs from <data>/imports/apple_health_export/
     python sylvester.py import polar <dir>   backfill history from a Polar account export
-    python sylvester.py daily                pull + snapshot + trends + roll the 14-day plan (the scheduled task)
+    python sylvester.py daily                pull + snapshot + trends + roll the 14-day plan, + Zoran's log and report when set up (the scheduled task)
     python sylvester.py schedule [HH:MM]     run `daily` every day (Task Scheduler / launchd); unschedule removes it
     python sylvester.py images               download pictures for every exercise the plan uses
     python sylvester.py plan                 rebuild the rolling 14 days now and show them
@@ -231,6 +231,9 @@ def daily():
     run("coach/trends.py", log=log)
     if paths.active_plan_dir():
         run("coach/rolling.py", log=log)
+    if (paths.DATA / "zoran" / "settings.json").exists():   # Zoran is set up: its practice log, then practice next to recovery
+        run("zoran/sync.py", log=log)
+        run("zoran/analyze.py", log=log)
     print(f"done; log in {log}")
 
 
