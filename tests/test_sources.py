@@ -405,6 +405,28 @@ class WhoopWithings(unittest.TestCase):
         self.assertIn("recovery 31 is under 34", doc["recovery"]["why"])
         self.assertFalse({"body", "blood_pressure", "conditions"} & set(doc))
 
+    def test_phone_changed_lists_only_what_differs_from_the_page(self):
+        import phone
+        outbox = "phone/outbox/"
+        write(outbox + "status/current.json", {"recovery": {"status": "green"}})
+        write(outbox + "sessions/day-2026-10-29.json", {"title": "A"})
+        write(outbox + "manifest.json", {"set": ["sessions/day-2026-10-29"], "keep_day_sessions": ["day-2026-10-29"]})
+        remove("phone/pushed.json")
+        self.assertEqual(phone.changes(), (["status/current", "sessions/day-2026-10-29"], []))
+        quiet(phone.mark_pushed, ["status/current@3", "sessions/day-2026-10-29"])
+        self.assertEqual(phone.changes(), ([], []))
+        self.assertEqual(phone.read_pushed()["status/current"]["version"], 3)
+        # A changed session goes up again; a day the plan dropped is deleted from the page.
+        write(outbox + "sessions/day-2026-10-29.json", {"title": "B"})
+        write(outbox + "sessions/day-2026-10-30.json", {"title": "A"})
+        write(outbox + "manifest.json", {"set": ["sessions/day-2026-10-30"], "keep_day_sessions": ["day-2026-10-30"]})
+        self.assertEqual(phone.changes(), (["sessions/day-2026-10-30"], ["sessions/day-2026-10-29"]))
+        quiet(phone.mark_pushed, ["sessions/day-2026-10-30", "sessions/day-2026-10-29"])
+        self.assertEqual(phone.changes(), ([], []))
+        self.assertNotIn("sessions/day-2026-10-29", phone.read_pushed())
+        remove("phone/pushed.json")
+        remove(outbox + "manifest.json")
+
     def test_trends_read_both(self):
         import trends
         t = quiet(trends.build, date(2026, 10, 28))

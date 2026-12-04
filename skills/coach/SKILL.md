@@ -169,12 +169,11 @@ Its data lives in the artifact's database (owner-only); move it with the `Artifa
 
 **Push:**
 1. For every `UPLOAD <path>` line any phone.py command printed, upload the files (Artifact publish, `url` = the phone page, `asset: true`, `file_paths`). Add each returned url to `<data>/media/phone_assets.json` under its path relative to `<data>/media/`, then re-run the command.
-2. ArtifactData `batch`:
-   - set every document listed in `<data>/phone/outbox/manifest.json` → `set`, from the matching file in `<data>/phone/outbox/` (`sessions/day-…`, `plan/current`, `config/checkin`);
-   - set `status/current`;
-   - delete every `sessions/day-*` document not in `keep_day_sessions`.
+2. Run `coach/phone.py changed`. It lists what differs from the page since the last push: `SET <doc>` for each new or changed document in `<data>/phone/outbox/` (`status/current`, `plan/current`, `config/checkin`, `sessions/day-…`), and `DELETE <doc>` for each day session the plan has dropped, past days included. "nothing to push" means the page is current.
+3. ArtifactData `batch`: set each `SET` document from its file in the outbox, and delete each `DELETE` one. Existing documents need `if_version`: use the `version N` that `changed` shows, or read it when none is shown (or the write is refused as stale). Routines and calibration batteries (ids not starting with `day-`) stay.
+4. Run `coach/phone.py pushed <doc>@<version>…` for every document from step 2, with the version each write returned (none for a delete), so the next `changed` starts from what the page now holds.
 
-   Existing documents need `if_version`, so `list` `sessions` first. Routines and calibration batteries (ids not starting with `day-`) stay.
+Push after every change to local data (a pull, a re-rolled plan, a corrected log, an override), in the same turn: the page updates live from its database, so it is only as current as the last push.
 
 **Privacy:** the page gets training content, recovery numbers and the labels of the person's own check-in signals only. Never put the health profile, diagnoses, imaging, labs or medications into session text. Write "back-friendly", not the MRI result.
 
