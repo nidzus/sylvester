@@ -270,6 +270,27 @@ const state = { db: null, sessions: [], selected: null, status: null, checkins: 
 const TODAY = localDay();
 const UNIT_LABEL = { s: "Seconds", m: "Metres", min: "Minutes" };
 const UNIT_SUFFIX = { s: " s", m: " m", min: " min" };
+// Weights: the plan and the log keep kg; the page shows and takes lb when settings.json says "units": "imperial"
+// (sent in config/checkin). Barbell totals round to 5 lb (a 45 lb bar and pairs of plates), the rest to 1 lb.
+const LB_PER_KG = 2.20462;
+const lbMode = () => (state.config.units || store.get("hgc.units")) === "imperial";
+const W = () => lbMode() ? "lb" : "kg";
+const isBar = name => /barbell|\bbar\b/i.test(name || "");
+const showW = (kg, name) => {
+  if (kg === "" || kg == null || isNaN(+kg)) return kg ?? "";
+  if (!lbMode()) return String(kg);
+  const lb = +kg * LB_PER_KG;
+  return String(isBar(name) ? Math.round(lb / 5) * 5 : Math.round(lb));
+};
+const toKg = v => {  // what was typed, in the page's unit -> kg for the log ("" and non-numbers pass through)
+  const t = String(v ?? "").trim().replace(",", ".");
+  if (!t || isNaN(+t)) return t;
+  return lbMode() ? String(Math.round(+t / LB_PER_KG * 10) / 10) : t;
+};
+const wText = t => !lbMode() || typeof t !== "string" ? t :  // "the 13.6 kg dumbbell" -> "the 30 lb dumbbell"
+  t.replace(/\d[\d.\s→,\/–-]*kg \(([^()]*\blb)\)/g, "$1")  // "20 → 60.8 kg (45/135 lb)" -> "45/135 lb"
+   .replace(/ \([^()]*\d\s?kg\)/g, "")  // a kg twin in brackets after the lb figures ("135 lb (60.8 kg)")
+   .replace(/(\d+(?:\.\d+)?)\s?kg\b/g, (_, n) => Math.round(+n * LB_PER_KG) + " lb");
 document.getElementById("today-label").textContent =
   new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
@@ -425,7 +446,7 @@ function sortSessions(list) {
   return { shown: [...shown, ...routines], all: list };
 }
 function pickerList() { return (state.sorted && state.sorted.shown) || []; }
-function select(id) { state.selected = id; store.set("hgc.selected", id); renderStrip(); renderPicker(); renderSession(); }
+function select(id) { state.selected = id; store.set("hgc.selected", { id, day: TODAY }); renderStrip(); renderPicker(); renderSession(); }
 
 // How today should go, from the morning check-in and recovery: null | "easy" | "recovery" (+ the signals' notes,
 // RPE caps and stop text). A recovery day offers no lifting at all: the back routine (or other recovery routine) and a walk.
@@ -472,7 +493,7 @@ function redOverrideCard(t, s) {
   return $("div", { class: "card" },
     $("h2", { text: "Recovery reads red" }),
     $("p", { text: "The Coach set this session for today anyway, with its own checks. Go ahead only if every one of them is clear:" }),
-    s.coach_note && $("p", { class: "stop", text: s.coach_note }),
+    s.coach_note && $("p", { class: "stop", text: wText(s.coach_note) }),
     $("button", { type: "button", class: "primary", text: "Checks clear: open the session",
       onclick: () => { store.set(redKey(s), true); renderSession(); } }),
     back && $("p", { class: "small" }, "Not today? ", $("button", { type: "button", text: "Open " + back.title, onclick: () => select(back.id) }), " and an easy 20–30 min walk."));
@@ -506,7 +527,7 @@ function renderStrip() {
                : $("div", { class: cls, title }, ...kids);
   });
   const t = p.days[0], lines = [];
-  if (t && (t.kind === "recovery" || t.kind === "rest")) lines.push($("p", { class: "small", text: `Today: ${t.title}${t.reasons && t.reasons.length ? " (" + t.reasons.join("; ") + ")" : ""}. ${t.note || ""}` }));
+  if (t && (t.kind === "recovery" || t.kind === "rest")) lines.push($("p", { class: "small", text: `Today: ${t.title}${t.reasons && t.reasons.length ? " (" + t.reasons.join("; ") + ")" : ""}. ${wText(t.note || "")}` }));
   box.replaceChildren($("div", { class: "days" }, ...days), ...lines,
     $("p", { class: "small muted", text: `Next 14 days${p.phase ? " · " + p.phase : ""} · planned ${(p.updated || "").replace("T", " ")}` }));
   box.hidden = false;
@@ -610,25 +631,27 @@ function renderSession() {
       s.date && $("span", { text: new Date(s.date + "T12:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) }),
       s.duration && $("span", { text: "≈ " + s.duration }),
       s.focus && $("span", { text: s.focus })),
-    s.coach_note && $("p", { class: "note", text: s.coach_note }));
+    s.coach_note && $("p", { class: "note", text: wText(s.coach_note) }));
   const warm = s.warmup && s.warmup.length ? $("div", { style: "display:grid;gap:6px" },
-    $("h3", { text: "Warm-up" }), $("ul", { class: "warmup" }, s.warmup.map(w => $("li", { text: w })))) : null;
+    $("h3", { text: "Warm-up" }), $("ul", { class: "warmup" }, s.warmup.map(w => $("li", { text: wText(w) })))) : null;
 
   const cards = (s.exercises || []).map((e, i) => {
     const d = draft.exercises[i] || (draft.exercises[i] = { sets: [{ reps: "", kg: "", done: false }], rpe: "", pain: "", notes: "" });
     const setsBox = $("div", { class: "sets" },
-      $("div", { class: "set hdr" }, $("span", { text: "Set" }), $("span", { text: UNIT_LABEL[e.unit] || "Reps" }), $("span", { text: "kg" }), $("span")));
+      $("div", { class: "set hdr" }, $("span", { text: "Set" }), $("span", { text: UNIT_LABEL[e.unit] || "Reps" }), $("span", { text: W() }), $("span")));
     const addSetRow = (st, n) => {
       const row = $("div", { class: "set" + (st.done ? " done" : "") });
       const reps = $("input", { inputmode: "decimal", value: st.reps, placeholder: e.reps || "", "aria-label": `Set ${n} ${(UNIT_LABEL[e.unit] || "Reps").toLowerCase()}` });
-      const kg = $("input", { inputmode: "decimal", value: st.kg, placeholder: e.load_kg || "–", "aria-label": `Set ${n} kg` });
+      // st.kg is kept in kg for the log; st.shown is what was typed, in the page's unit at the time.
+      const shown = st.shown != null && st.shownUnit === W() ? st.shown : showW(st.kg, e.name);
+      const kg = $("input", { inputmode: "decimal", value: shown, placeholder: e.load_kg ? showW(e.load_kg, e.name) : "–", "aria-label": `Set ${n} ${W()}` });
       reps.addEventListener("input", () => { st.reps = reps.value; save(); });
-      kg.addEventListener("input", () => { st.kg = kg.value; save(); });
+      kg.addEventListener("input", () => { st.shown = kg.value; st.shownUnit = W(); st.kg = toKg(kg.value); save(); });
       const tick = $("button", { type: "button", class: "tick", "aria-label": `Mark set ${n} done`, "aria-pressed": String(st.done), text: "✓",
         onclick: () => {
           st.done = !st.done;
           if (st.done && !st.reps) { st.reps = (e.reps || "").split(/[–\-/ ]/)[0]; reps.value = st.reps; }
-          if (st.done && !st.kg && e.load_kg) { st.kg = e.load_kg; kg.value = st.kg; }
+          if (st.done && !st.kg && e.load_kg) { st.kg = String(e.load_kg); st.shown = showW(e.load_kg, e.name); st.shownUnit = W(); kg.value = st.shown; }
           row.classList.toggle("done", st.done); tick.setAttribute("aria-pressed", String(st.done)); save();
         } });
       row.append($("span", { class: "lbl", text: String(n) }), reps, kg, tick);
@@ -646,14 +669,14 @@ function renderSession() {
     pain.addEventListener("change", () => { d.pain = pain.value; save(); });
 
     const rx = [e.sets && e.reps ? `${e.sets} × ${e.reps}${UNIT_SUFFIX[e.unit] || ""}` : e.reps,
-                e.load_kg ? e.load_kg + " kg" : e.load, e.rest ? "rest " + e.rest : null].filter(Boolean).join(" · ");
+                e.load_kg ? showW(e.load_kg, e.name) + " " + W() : wText(e.load), e.rest ? "rest " + e.rest : null].filter(Boolean).join(" · ");
     return $("article", { class: "ex" },
       figure(e),
       $("div", { class: "ex-body" },
         $("div", { class: "ex-title" }, $("h3", { text: e.name }), $("span", { class: "n", text: `${i + 1}/${s.exercises.length}` })),
         rx && $("p", { class: "rx", text: rx }),
-        e.cues && e.cues.length > 0 && $("ul", { class: "cues" }, e.cues.map(c => $("li", { text: c }))),
-        e.note && $("p", { class: "note", text: e.note }),
+        e.cues && e.cues.length > 0 && $("ul", { class: "cues" }, e.cues.map(c => $("li", { text: wText(c) }))),
+        e.note && $("p", { class: "note", text: wText(e.note) }),
         e.instructions && e.instructions.length > 0 && $("details", {}, $("summary", { text: "Step by step" }),
           $("ol", {}, e.instructions.map(c => $("li", { text: c })))),
         e.video && $("p", { class: "small" }, $("a", { href: e.video, target: "_blank", rel: "noopener", text: "Watch a demo video" })),
@@ -695,7 +718,7 @@ async function saveWorkout(s, draft, btn, msg) {
       sets: done.length ? String(done.length) : "",
       reps: collapse(done.map(x => x.reps)), load_kg: collapse(done.map(x => x.kg)),
       rpe: d.rpe || "", pain: d.pain || "", notes: d.notes || "",
-      set_detail: d.sets,
+      set_detail: d.sets.map(({ reps, kg, done }) => ({ reps, kg, done })),
     };
   }).filter(x => x.sets);
   if (!exercises.length) { msg.className = "err"; msg.textContent = "Tick at least one set before saving."; return; }
@@ -723,9 +746,9 @@ function renderAssessment(s, box) {
   const head = $("div", { class: "session-head" },
     $("h2", { text: s.title }),
     $("div", { class: "meta" }, s.duration && $("span", { text: "≈ " + s.duration }), $("span", { text: (s.tests || []).length + " tests" })),
-    s.coach_note && $("p", { class: "note", text: s.coach_note }));
+    s.coach_note && $("p", { class: "note", text: wText(s.coach_note) }));
   const warm = s.warmup && s.warmup.length ? $("div", { style: "display:grid;gap:6px" },
-    $("h3", { text: "Warm-up" }), $("ul", { class: "warmup" }, s.warmup.map(w => $("li", { text: w })))) : null;
+    $("h3", { text: "Warm-up" }), $("ul", { class: "warmup" }, s.warmup.map(w => $("li", { text: wText(w) })))) : null;
 
   const parts = [];
   let lastCat = null;
@@ -767,15 +790,15 @@ function renderAssessment(s, box) {
     let load = null;
     if (t.load_kg != null) {
       const first = cell(t, sides[0]);
-      const inp = $("input", { inputmode: "decimal", value: first.load_kg, "aria-label": t.name + " load kg" });
-      inp.addEventListener("input", () => { for (const sd of sides) cell(t, sd).load_kg = inp.value.trim(); save(); });
-      load = $("label", { class: "f", style: "max-width:9em" }, "Load used (kg)", inp);
+      const inp = $("input", { inputmode: "decimal", value: showW(first.load_kg, t.name), "aria-label": `${t.name} load ${W()}` });
+      inp.addEventListener("input", () => { for (const sd of sides) cell(t, sd).load_kg = toKg(inp.value); save(); });
+      load = $("label", { class: "f", style: "max-width:9em" }, `Load used (${W()})`, inp);
     }
     const note = $("input", { value: draft.r[t.id + "|note"] || "", placeholder: "Note (optional)", "aria-label": t.name + " note" });
     note.addEventListener("input", () => { draft.r[t.id + "|note"] = note.value; save(); });
 
     const cap = t.cap ? `${t.cap}${t.unit === "s" ? " s" : t.unit === "reps" ? " reps" : ""}` : "";
-    const rx = [t.load_kg != null ? t.load_kg + " kg" : null,
+    const rx = [t.load_kg != null ? showW(t.load_kg, t.name) + " " + W() : null,
                 t.rpe && cap ? `stop at RPE 8 or ${cap}` : cap ? `stop at ${cap}` : null].filter(Boolean).join(" · ");
     parts.push($("article", { class: "ex" },
       figure(t),
@@ -784,7 +807,7 @@ function renderAssessment(s, box) {
         rx && $("p", { class: "rx", text: rx }),
         t.gate && $("p", { class: "note", text: t.gate }),
         t.how && t.how.length > 0 && $("ol", { class: "how" }, t.how.map(h => $("li", { text: h }))),
-        t.cues && t.cues.length > 0 && $("ul", { class: "cues" }, t.cues.map(c => $("li", { text: c }))),
+        t.cues && t.cues.length > 0 && $("ul", { class: "cues" }, t.cues.map(c => $("li", { text: wText(c) }))),
         t.stop && $("p", { class: "stop", text: t.stop }),
         $("div", { class: "res" }, rows.flat(), load, note),
         t.why && $("p", { class: "why", text: "Why: " + t.why }),
@@ -911,14 +934,22 @@ function renderHistory() {
         c.bp && $("span", {}, "BP ", $("b", { text: c.bp }))),
       w.map(x => $("div", {}, $("b", { text: x.session + (x.duration_min ? ` · ${x.duration_min} min` : "") }),
         x.summary && $("p", { class: "small muted", text: x.summary }),
-        $("ul", {}, (x.exercises || []).map(e => $("li", { text: `${e.exercise} ${e.sets}×${e.reps}${e.load_kg ? " @ " + e.load_kg + " kg" : ""}${e.rpe ? " · RPE " + e.rpe : ""}${e.pain && e.pain !== "0" ? " · pain " + e.pain : ""}` }))))))));
+        $("ul", {}, (x.exercises || []).map(e => $("li", { text: `${e.exercise} ${e.sets}×${e.reps}${e.load_kg ? " @ " + String(e.load_kg).split("/").map(k => showW(k, e.exercise)).join("/") + " " + W() : ""}${e.rpe ? " · RPE " + e.rpe : ""}${e.pain && e.pain !== "0" ? " · pain " + e.pain : ""}` }))))))));
 }
 
 // ---------- data ----------
 renderSession();
 renderHistory();
 renderState();
-state.selected = store.get("hgc.selected");
+// The session opened last is remembered for that day only: a new day opens on today's session.
+{ const sel = store.get("hgc.selected"); state.selected = sel && sel.day === TODAY ? sel.id : null; }
+// A page left open, or kept frozen in the background (as an iPhone home-screen page is), reloads when it comes back
+// after half an hour away, so it shows today and the latest sync. Not sooner, so a workout that runs past midnight keeps
+// its day; sets logged earlier the same day come back from their drafts.
+let hiddenAt = null;
+const freshen = () => { if (hiddenAt && Date.now() - hiddenAt > 30 * 60e3) location.reload(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden) hiddenAt = Date.now(); else freshen(); });
+addEventListener("pageshow", e => { if (e.persisted) freshen(); });
 (async () => {
   const db = await window.claude?.use?.("db");
   if (!db) { document.getElementById("offline").hidden = false; document.getElementById("ci-save").disabled = true; return; }
@@ -932,7 +963,10 @@ state.selected = store.get("hgc.selected");
   db.doc("status/current").onSnapshot(s => { state.status = s.exists ? s.data() : null; renderStatus(); modeChanged(); }, fail);
   db.doc("plan/current").onSnapshot(s => { state.plan = s.exists ? s.data() : null; renderStrip(); renderState(); }, fail);
   db.doc("config/checkin").onSnapshot(s => {
+    const units = lbMode();
     state.config = s.exists ? { signals: [], ...s.data() } : { signals: [] };
+    store.set("hgc.units", state.config.units || "metric");
+    if (lbMode() !== units) { renderSession(); renderHistory(); }
     if (!document.getElementById("checkin").contains(document.activeElement)) fillCheckin(ciDate.value);
     renderHistory(); modeChanged();
   }, fail);

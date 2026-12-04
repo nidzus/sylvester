@@ -10,6 +10,8 @@ ArtifactData tool. This script prepares what goes up and files away what comes d
     python coach/phone.py battery <id>         # calibration battery -> outbox/sessions/<id>.json
                                                # (a plan day whose override names a "battery" gets its tests too)
     python coach/phone.py sync                 # inbox/{checkins,workouts,assessments}/*.json -> CSVs
+    python coach/phone.py changed              # what to push: SET <doc> / DELETE <doc> [version N], since the last push
+    python coach/phone.py pushed <doc>[@N]...  # record documents as on the page after the push (N: the version it returned)
 
 Every command lists pictures not yet on the page as `UPLOAD <path>`; Claude uploads them
 (Artifact publish, asset: true) and records each url in <data>/media/phone_assets.json under
@@ -45,6 +47,7 @@ PHONE_DIR = str(paths.PHONE)
 OUTBOX = os.path.join(PHONE_DIR, "outbox")
 INBOX = os.path.join(PHONE_DIR, "inbox")
 ASSETS = str(paths.MEDIA / "phone_assets.json")
+PUSHED = os.path.join(PHONE_DIR, "pushed.json")  # {doc path: {digest of what the page holds, its version there}}
 PRIVATE_KEYS = ("tags", "implement", "routine", "ex", "slot", "ladder", "anywhere_ex", "anywhere_note")  # planning detail the page doesn't need
 
 
@@ -192,7 +195,8 @@ def checkin_config():
         if s.get("stop"):
             doc["stop"] = s["stop"]  # shown on a recovery day this signal caused
         out.append(doc)
-    return {"signals": out}
+    # The page shows weights in lb when settings.json says "units": "imperial"; the plan and the log stay in kg.
+    return {"signals": out, "units": paths.settings().get("units") or "metric"}
 
 
 def plan():
@@ -268,6 +272,60 @@ def sync():
     print(f"synced {n_c} check-ins, {n_w} workouts, {n_a} calibration sessions")
 
 
+def digest(path):
+    import hashlib
+    data = json.dumps(paths.read_json(path), sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()[:16]
+
+
+def outbox_docs():
+    """The documents the page should hold now: the status plus everything the last `plan` staged."""
+    m = paths.read_json(os.path.join(OUTBOX, "manifest.json")) if os.path.exists(os.path.join(OUTBOX, "manifest.json")) else {}
+    docs = ["status/current"] + list(m.get("set", []))
+    return [d for d in docs if os.path.exists(os.path.join(OUTBOX, d + ".json"))], set(m.get("keep_day_sessions", []))
+
+
+def read_pushed():
+    return paths.read_json(PUSHED) if os.path.exists(PUSHED) else {}
+
+
+def changes():
+    """(set, delete): outbox documents new or changed since the last push, and day sessions the page
+    still holds that the plan has dropped (past days included)."""
+    pushed = read_pushed()
+    docs, keep = outbox_docs()
+    to_set = [d for d in docs if (pushed.get(d) or {}).get("digest") != digest(os.path.join(OUTBOX, d + ".json"))]
+    to_delete = [d for d in pushed if d.startswith("sessions/day-") and d.split("/", 1)[1] not in keep]
+    return to_set, to_delete
+
+
+def changed():
+    to_set, to_delete = changes()
+    pushed = read_pushed()
+    known = lambda d: f" version {pushed[d]['version']}" if (pushed.get(d) or {}).get("version") else ""
+    for d in to_set:
+        print("SET", d + known(d))
+    for d in to_delete:
+        print("DELETE", d + known(d))
+    if not to_set and not to_delete:
+        print("nothing to push")
+
+
+def mark_pushed(docs):
+    """Record documents as now on the page: a staged one with its digest (and `@N`, the version the write
+    returned), any other (deleted) dropped."""
+    pushed = read_pushed()
+    staged, _ = outbox_docs()
+    for arg in docs:
+        d, _, version = arg.partition("@")
+        if d in staged:
+            pushed[d] = {"digest": digest(os.path.join(OUTBOX, d + ".json")), "version": int(version) if version else None}
+        else:
+            pushed.pop(d, None)
+    write_json(PUSHED, pushed)
+    print(f"recorded {len(docs)} document(s) as pushed")
+
+
 def clear_inbox():
     shutil.rmtree(INBOX, ignore_errors=True)
     print("cleared", INBOX)
@@ -287,5 +345,9 @@ if __name__ == "__main__":
         sync()
     elif cmd == "clear-inbox":
         clear_inbox()
+    elif cmd == "changed":
+        changed()
+    elif cmd == "pushed" and len(sys.argv) > 2:
+        mark_pushed(sys.argv[2:])
     else:
         print(__doc__)
