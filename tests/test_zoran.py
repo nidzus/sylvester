@@ -245,5 +245,82 @@ class Translation(unittest.TestCase):
         self.assertNotIn("xx", items[4])   # only prayers and steps are translated
 
 
+def _numpy():
+    try:
+        import numpy  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+@unittest.skipUnless(_numpy(), "render_audio needs numpy")
+class Narration(unittest.TestCase):
+    """render_audio's layout: with narrate off, only the thoughts and their visualisation cues are spoken."""
+    PROG = {"ramp": {"say": "Slow breathing.", "label": "6 a minute", "seconds": 20, "inhale": 4, "exhale": 6},
+            "viz_gain": 0.65,
+            "lessons": [{"id": "II", "topic": "A made-up lesson",
+                         "parts": [{"n": "Part one", "items": [{"k": "ask", "t": "A first thought.", "s": 30, "viz": "the chest"}]},
+                                   {"n": "Part two", "items": [{"k": "step", "t": "A second thought.", "s": 30}]}]}]}
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("render_audio", os.path.join(os.path.dirname(icons.__file__), "tools", "render_audio.py"))
+        self.ra = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ra)
+
+    def plan(self, **extra):
+        import numpy as np
+        spoken = []
+
+        def say(text):
+            spoken.append(text)
+            return np.full(self.ra.SR, 0.1, dtype=np.float32)   # one second of "speech"
+
+        prog = {**self.PROG, **extra}
+        ev, items, main, total = self.ra.lesson_plan(prog["lessons"][0], prog, say, lambda w: None)
+        return spoken, ev, items, total
+
+    def test_narration_off_speaks_only_the_thoughts(self):
+        spoken, ev, items, total = self.plan(narrate=False)
+        self.assertEqual(spoken, ["A first thought.", "Visualize the chest.", "A second thought."])
+        self.assertEqual([it["k"] for it in items], ["intro", "ramp", "head", "ask", "head", "step", "end"])
+        self.assertGreater(total, items[-1]["t0"])
+        sr = self.ra.SR   # the thought, a pause, its cue: 2.55 s (the bowls ring for 9 s)
+        cue = next(a for t, a in (e for e in ev if e[0] != "breathe") if 2 * sr < len(a) < 3 * sr)
+        self.assertAlmostEqual(float(cue[10]), 0.1, places=5)            # the thought at full level
+        self.assertAlmostEqual(float(cue[-10]), 0.1 * 0.65, places=5)   # the visualisation cue at 65%
+
+    def test_narration_is_on_unless_switched_off(self):
+        spoken = self.plan()[0]
+        for line in ("Lesson two. A made-up lesson.", "Slow breathing.", "Part one.", "Part two.", "Lesson two is complete."):
+            self.assertIn(line, spoken)
+
+    @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "tempo needs ffmpeg")
+    def test_tempo_slows_the_cached_speech_without_synthesising_it_again(self):
+        import numpy as np
+
+        class Fake:
+            made = 0
+
+            def __call__(self, text):
+                self.made += 1
+                t = np.arange(2 * 24000) / 24000
+                return (0.1 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+
+        fake = Fake()
+        slow = self.ra.Paced(fake, 0.95)
+        a = slow("A thought.")
+        self.assertAlmostEqual(len(a) / self.ra.SR, 2 / 0.95, delta=0.05)
+        slow("A thought.")
+        self.assertEqual(slow.made, 1)   # asked once, then reused
+
+    def test_a_breathing_track_without_narration_says_nothing(self):
+        spoken = []
+        B = {"say": "Breathe slowly.", "label": "6 a minute", "inhale": 4, "exhale": 6, "minutes": 1}
+        ev, items, b0, total = self.ra.breath_plan(B, lambda t: spoken.append(t), narrate=False)
+        self.assertEqual(spoken, [])
+        self.assertEqual([it["k"] for it in items], ["intro", "breath", "end"])
+
+
 if __name__ == "__main__":
     unittest.main()

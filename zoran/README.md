@@ -52,6 +52,8 @@ python zoran/analyze.py   # -> <data>/records/zoran_trends.md
 
 `tools/render_audio.py` lays out each lesson as: a bowl, the lesson's name, five minutes of paced breathing (higher chime in, lower chime out), a bowl, then each part's name and every thought at the start of its slot followed by silence for the rest of the slot, a bowl between parts, three at the end. `cues.json` records where everything falls, and `main` is where the breathing ends (the page starts there when "Start lessons with 5 minutes of breathing" is off).
 
+`"narrate": false` in `program.json` keeps the voice to the thoughts themselves (and their visualisation cues): the lesson's name, the breathing instructions, the parts' names and the closing line are then shown on the page and in the Podcasts chapters but not spoken. `"viz_gain"` sets the visualisation cue's loudness against the thoughts (`0.65` is 65%). `"tempo"` slows or quickens the voice without synthesising it again (`0.95` is 5% slower, same pitch; ffmpeg's `atempo` on the cached phrases), where changing `"speed"` would re-synthesise every phrase.
+
 The voice is Kokoro-82M, an open (Apache-2.0) neural voice run locally. Re-rendering needs `pip install kokoro-onnx`, the model's ONNX file and its voices as an `.npz` (kept in `<data>/zoran/models/`), and ffmpeg; phrases are cached in `<data>/zoran/audio/.phrases/`, so changing one line re-synthesises only that line. Then `build_site.py` and a new deploy.
 
 ### Prayers in another language
