@@ -17,7 +17,9 @@ Lesson layout: bowl, "Lesson three. <topic>.", five minutes of paced breathing (
 lower chime out), bowl, then each part: its name, then every thought at the start of its slot
 followed by silence for the rest of the slot (the program's own timing), a bowl between parts,
 three bowls and a closing line at the end. cues.json's `main` is where the breathing ends, for
-starting without it.
+starting without it. With "narrate": false in the program only the thoughts (and their
+visualisation cues) are spoken: the lesson's name, the breathing instructions, the parts' names
+and the closing line stay on screen and in the chapters, silent.
 
 The same program in a second language goes into a language folder, and build_site.py offers it
 beside the main one (the page's language switch, and a Podcasts feed of its own):
@@ -219,6 +221,30 @@ class AzureSpeaker:
         return audio
 
 
+class Paced:
+    """A speaker's phrases at `tempo` times their pace (0.95: 5% slower), pitch kept: ffmpeg's atempo
+    applied to the cached speech, so a change of pace synthesises nothing again."""
+
+    def __init__(self, speak, tempo):
+        self.speak, self.tempo, self.done = speak, float(tempo), {}
+
+    @property
+    def made(self):
+        return self.speak.made
+
+    def __call__(self, text):
+        if text not in self.done:
+            a = self.speak(text)
+            if self.tempo != 1.0:
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1",
+                       "-i", "pipe:0", "-af", f"atempo={self.tempo}", "-f", "f32le", "-ar", str(SR), "-ac", "1", "pipe:1"]
+                out = subprocess.run(cmd, input=np.ascontiguousarray(a, dtype="<f4").tobytes(),
+                                     capture_output=True, check=True).stdout
+                a = np.frombuffer(out, dtype="<f4").astype(np.float32)
+            self.done[text] = a
+        return self.done[text]
+
+
 def trim(a, floor=0.01, keep=0.05):
     """Cut leading and trailing silence, keeping `keep` seconds either side."""
     on = np.flatnonzero(np.abs(a) > floor)
@@ -298,17 +324,21 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
     their visualisation cue stays in the program's own voice."""
     P, w = phrases(prog), lesson_words(prog, L)
     viz_gain = float(prog.get("viz_gain", 1.0))
+    narrate = prog.get("narrate", True)
     ev, items = [], []
     ev.append((0.0, bowl(0.34)))
-    intro = say(P["intro"].format(**w))
-    ev.append((1.6, intro))
     items.append({"k": "intro", "t0": 0.0, "text": P["label"].format(**w), "sub": L["topic"]})
 
     R = prog["ramp"]
-    r0 = round(1.6 + secs(intro) + 1.8, 2)
-    ra = say(R["say"])
-    ev.append((r0, ra))
-    b0 = round(r0 + secs(ra) + 2.0, 2)
+    if narrate:
+        intro = say(P["intro"].format(**w))
+        ev.append((1.6, intro))
+        r0 = round(1.6 + secs(intro) + 1.8, 2)
+        ra = say(R["say"])
+        ev.append((r0, ra))
+        b0 = round(r0 + secs(ra) + 2.0, 2)
+    else:   # only the thoughts are spoken: the lesson's name and the breathing show on screen
+        r0, b0 = 3.0, 5.0
     cycles = int(round(R["seconds"] / (R["inhale"] + R["exhale"])))
     ev.append(("breathe", b0, R["inhale"], R["exhale"], cycles))
     b1 = b0 + cycles * (R["inhale"] + R["exhale"])
@@ -322,10 +352,13 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
         if pi > 0:
             ev.append((t, bowl(0.2)))
             t += 4.0
-        h = say(p.get("say") or p["n"] + ".")
         items.append({"k": "head", "t0": round(t, 2), "text": p["n"], "part": pi, "note": p.get("note")})
-        ev.append((t, h))
-        t += secs(h) + 2.5
+        if narrate:
+            h = say(p.get("say") or p["n"] + ".")
+            ev.append((t, h))
+            t += secs(h) + 2.5
+        else:
+            t += 3.0
         for x in p["items"]:
             if other and x.get(lang):
                 line = x.get(lang + "_say") or x[lang]
@@ -351,19 +384,25 @@ def lesson_plan(L, prog, say, warn, other=None, lang=None):
     end = t
     for dt in (0.3, 4.3, 8.3):
         ev.append((end + dt, bowl(0.3)))
-    close = say(P["close"].format(**w))
-    ev.append((end + 13.0, close))
-    total = end + 13.0 + secs(close) + 3.0
+    if narrate:
+        close = say(P["close"].format(**w))
+        ev.append((end + 13.0, close))
+        total = end + 13.0 + secs(close) + 3.0
+    else:
+        total = end + 15.0
     items.append({"k": "end", "t0": round(end, 2), "text": P["end"], "sub": P["complete"].format(**w)})
     return ev, items, main, total
 
 
-def breath_plan(B, say, P=PHRASES):
+def breath_plan(B, say, P=PHRASES, narrate=True):
     ev, items = [(0.0, bowl(0.34))], []
-    intro = say(B["say"])
-    ev.append((1.6, intro))
     items.append({"k": "intro", "t0": 0.0, "text": P["breathing"], "sub": B["label"]})
-    b0 = round(1.6 + secs(intro) + 2.5, 2)
+    if narrate:
+        intro = say(B["say"])
+        ev.append((1.6, intro))
+        b0 = round(1.6 + secs(intro) + 2.5, 2)
+    else:
+        b0 = 5.0
     per = B["inhale"] + B["exhale"]
     cycles = int(round(B["minutes"] * 60 / per))
     ev.append(("breathe", b0, B["inhale"], B["exhale"], cycles))
@@ -468,7 +507,10 @@ def main():
         if not (a.azure and lang_voice):
             sys.exit(f"--lang {a.lang} needs --azure <key file> and a voice (--lang-voice or '{a.lang}_voice' in the program)")
         other = AzureSpeaker(a.azure, lang_voice, rate, cache)
-    only = set(a.only.split(",")) if a.only else None
+    if prog.get("tempo", 1.0) != 1.0:   # the pace of the cached speech, e.g. 0.95 for 5% slower
+        say = Paced(say, prog["tempo"])
+        other = other and Paced(other, prog["tempo"])
+    only =set(a.only.split(",")) if a.only else None
     warnings = []
 
     cues_path = out / "cues.json"
@@ -503,7 +545,7 @@ def main():
             if ("B", B["id"]) in old:
                 breaths.append(old[("B", B["id"])])
             continue
-        ev, items, b0, total = breath_plan(B, say, P)
+        ev, items, b0, total = breath_plan(B, say, P, prog.get("narrate", True))
         items = finish_items(items, total)
         x = mix(ev, total)
         f = out / f"breath-{B['id']}.m4a"
